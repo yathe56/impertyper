@@ -219,29 +219,49 @@ async def cmd_status(event):
 
 async def main():
     print("Подключение к Telegram...")
-    await client.connect() # <--- ТЕПЕРЬ ТОЛЬКО CONNECT, БЕЗ START()
+    # Только connect, никакого start()
+    await client.connect()
 
-    if not await client.is_user_authorized():
-        print("Сессия не найдена. Запрашиваю QR-код...")
-        qr = await client.qr_login()
-        
-        qr_obj = qrcode.QRCode(border=1)
-        qr_obj.add_data(qr.url)
-        qr_obj.make(fit=True)
-        f = io.StringIO()
-        qr_obj.print_ascii(out=f, invert=True)
-        print(f.getvalue())
-        
-        print(f"\nИЛИ ОТКРОЙ ЭТУ ССЫЛКУ НА ТЕЛЕФОНЕ:\n{qr.url}")
-        print("\nTelegram -> Настройки -> Устройства -> Подключить устройство")
-        
-        try:
-            await qr.wait(timeout=120)
-            print("Вход выполнен успешно!")
-        except asyncio.TimeoutError:
-            print("QR истек, перезапустите бота.")
-            return
+    # Если сессия уже есть - пропускаем QR
+    if await client.is_user_authorized():
+        print("Сессия найдена. Вход выполнен.")
+    else:
+        # Цикл для обновления QR, если он истечет
+        max_refreshes = 5
+        for attempt in range(max_refreshes):
+            print("Запрашиваю QR-код...")
+            qr = await client.qr_login()
             
+            # Рисуем QR в консоли
+            qr_obj = qrcode.QRCode(border=1)
+            qr_obj.add_data(qr.url)
+            qr_obj.make(fit=True)
+            f = io.StringIO()
+            qr_obj.print_ascii(out=f, invert=True)
+            print(f.getvalue())
+            
+            print(f"\nИЛИ ОТКРОЙ ССЫЛКУ НА ТЕЛЕФОНЕ:\n{qr.url}")
+            print("\nTelegram -> Настройки -> Устройства -> Подключить устройство")
+            print("Ожидание сканирования...")
+            
+            try:
+                # Ждем сканирования, таймаут берем из объекта qr
+                await qr.wait(timeout=120)
+                print("Вход выполнен успешно!")
+                break
+            except asyncio.TimeoutError:
+                print(f"QR истек (попытка {attempt+1}/{max_refreshes}). Генерирую новый...")
+                continue
+            except errors.SessionPasswordNeededError:
+                print("Требуется пароль 2FA. Введи его в консоли (если есть).")
+                # Telethon сам запросит пароль
+                await client.sign_in(password=input("Password: "))
+                print("Вход выполнен успешно!")
+                break
+        else:
+            print("Не удалось войти. Перезапустите бота.")
+            return
+
     print("Юзербот запущен. Напиши .help в любой чат.")
     
     while True:
@@ -278,9 +298,9 @@ async def main():
 if __name__ == '__main__':
     while True:
         try:
-            with client:
-                client.loop.run_until_complete(main())
-                client.run_until_disconnected()
+            # Убрали with client: - он вызывает start()
+            client.loop.run_until_complete(main())
+            client.run_until_disconnected()
         except Exception as e:
             print(f"Критическая ошибка: {e}. Перезапуск через 60 сек.")
             import time
