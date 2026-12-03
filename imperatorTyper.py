@@ -41,10 +41,8 @@ ZAGLO_MAP = {
     'я': ['я', 'ý', 'ÿ', 'ya'], 'Я': ['Я', 'Ý', 'Ÿ', 'Ya'],
 }
 
-if os.path.exists('/data'):
-    session_file = '/data/my_session'
-else:
-    session_file = 'my_session'
+# Исправленный путь к сессии — файл ищется в корне репозитория (рядом с кодом)
+session_file = 'my_session'
 
 client = TelegramClient(session_file, api_id, api_hash)
 
@@ -219,20 +217,16 @@ async def cmd_status(event):
 
 async def main():
     print("Подключение к Telegram...")
-    # Только connect, никакого start()
     await client.connect()
 
-    # Если сессия уже есть - пропускаем QR
     if await client.is_user_authorized():
         print("Сессия найдена. Вход выполнен.")
     else:
-        # Цикл для обновления QR, если он истечет
         max_refreshes = 5
         for attempt in range(max_refreshes):
             print("Запрашиваю QR-код...")
             qr = await client.qr_login()
             
-            # Рисуем QR в консоли
             qr_obj = qrcode.QRCode(border=1)
             qr_obj.add_data(qr.url)
             qr_obj.make(fit=True)
@@ -245,7 +239,6 @@ async def main():
             print("Ожидание сканирования...")
             
             try:
-                # Ждем сканирования, таймаут берем из объекта qr
                 await qr.wait(timeout=120)
                 print("Вход выполнен успешно!")
                 break
@@ -253,8 +246,7 @@ async def main():
                 print(f"QR истек (попытка {attempt+1}/{max_refreshes}). Генерирую новый...")
                 continue
             except errors.SessionPasswordNeededError:
-                print("Требуется пароль 2FA. Введи его в консоли (если есть).")
-                # Telethon сам запросит пароль
+                print("Требуется пароль 2FA. Введи его в консоли.")
                 await client.sign_in(password=input("Password: "))
                 print("Вход выполнен успешно!")
                 break
@@ -298,7 +290,6 @@ async def main():
 if __name__ == '__main__':
     while True:
         try:
-            # Убрали with client: - он вызывает start()
             client.loop.run_until_complete(main())
             client.run_until_disconnected()
         except Exception as e:
