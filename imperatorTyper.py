@@ -44,7 +44,7 @@ ZAGLO_MAP = {
 session_file = 'my_session'
 client = TelegramClient(session_file, api_id, api_hash)
 
-ACTIVE_CHATS = {}  # Словарь для хранения активных чатов
+ACTIVE_CHATS = {}
 _suffix_queue = []
 
 def inject(text):
@@ -135,7 +135,8 @@ HELP_TEXT = """Краткие команды:
 .st @user1 - запустить с задержкой по умолчанию (10-15 сек)
 (Команду .st отправляй реплаем на сообщение оппонента)
 .sp - остановить цикл отправки
-.ss - показать статус"""
+.ss - показать статус
+.id или .айди - узнать данные человека (ответь на его сообщение)"""
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.help$'))
 async def cmd_help(event):
@@ -180,7 +181,6 @@ async def cmd_start(event):
     reply_msg = await event.get_reply_message()
     message_id = reply_msg.id if reply_msg else event.message.id
 
-    # Сохраняем настройки для ЭТОГО конкретного чата
     ACTIVE_CHATS[chat_id] = {
         "targets": targets,
         "message_id": message_id,
@@ -226,6 +226,30 @@ async def cmd_status(event):
         targets_str = ", ".join(data['targets'])
         text += f"- Чат {cid} | Задержка: {delay_str} | Цели: {targets_str}\n"
     
+    await event.edit(text)
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
+async def cmd_get_id(event):
+    reply_msg = await event.get_reply_message()
+    if not reply_msg:
+        await event.edit("Ответь (реплай) на сообщение человека, чтобы узнать его данные.")
+        return
+    
+    sender = await reply_msg.get_sender()
+    if not sender:
+        await event.edit("Не удалось получить данные отправителя.")
+        return
+    
+    user_id = sender.id
+    username = f"@{sender.username}" if sender.username else "нет юзернейма"
+    first_name = sender.first_name or "Без имени"
+    
+    text = (
+        f"Данные пользователя:\n"
+        f"Имя: {first_name}\n"
+        f"Юзернейм: {username}\n"
+        f"ID: {user_id}"
+    )
     await event.edit(text)
 
 async def main():
@@ -275,7 +299,6 @@ async def main():
                 await asyncio.sleep(1)
                 continue
 
-            # Проходимся по всем активным чатам и отправляем сообщения
             for chat_id, data in list(ACTIVE_CHATS.items()):
                 targets = data["targets"]
                 message_id = data["message_id"]
@@ -300,7 +323,6 @@ async def main():
                 except Exception as e:
                     print(f"[Чат {chat_id}] Ошибка отправки: {e}")
                 
-                # Пауза для каждого чата своя
                 if delay:
                     await asyncio.sleep(delay)
                 else:
