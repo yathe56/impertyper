@@ -41,16 +41,10 @@ ZAGLO_MAP = {
     'я': ['я', 'ý', 'ÿ', 'ya'], 'Я': ['Я', 'Ý', 'Ÿ', 'Ya'],
 }
 
-# Исправленный путь к сессии — файл ищется в корне репозитория (рядом с кодом)
 session_file = 'my_session'
-
 client = TelegramClient(session_file, api_id, api_hash)
 
-POSTING_ENABLED = False
-ACTIVE_TARGETS = []
-ST_CHAT_ID = None
-ST_MESSAGE_ID = None
-CURRENT_DELAY = None
+ACTIVE_CHATS = {}  # Словарь для хранения активных чатов
 _suffix_queue = []
 
 def inject(text):
@@ -134,23 +128,30 @@ def build_message(left, right, mentions):
         head = result
     return f"{head} // {right}".strip()
 
-HELP_TEXT = """Команды бота
+HELP_TEXT = """Краткие команды:
 
 .help - это меню
-.st @user1 45 - запустить с задержкой 45 сек
+.st @user1 n - запустить цикл с задержкой n, вместо n указать свою задержку
 .st @user1 - запустить с задержкой по умолчанию (10-15 сек)
 (Команду .st отправляй реплаем на сообщение оппонента)
-.sp - остановить цикл
+.sp - остановить цикл отправки
 .ss - показать статус"""
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.help$'))
 async def cmd_help(event):
-    await event.edit(HELP_TEXT)
+    if os.path.exists('help.gif'):
+        await client.send_file(event.chat_id, 'help.gif', caption=HELP_TEXT)
+        await event.delete()
+    elif os.path.exists('help.mp4'):
+        await client.send_file(event.chat_id, 'help.mp4', caption=HELP_TEXT)
+        await event.delete()
+    else:
+        await event.edit(HELP_TEXT)
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.st(?:\s+(.*))?$'))
 async def cmd_start(event):
-    global POSTING_ENABLED, ACTIVE_TARGETS, ST_CHAT_ID, ST_MESSAGE_ID, CURRENT_DELAY
     raw = event.pattern_match.group(1)
+    chat_id = event.chat_id
     
     targets = []
     timer_val = None
@@ -176,43 +177,55 @@ async def cmd_start(event):
         await event.edit("Укажи цели: .st @user1 или .st @user1 45")
         return
 
-    ACTIVE_TARGETS = targets
-    ST_CHAT_ID = event.chat_id
-    
+    reply_msg = await event.get_reply_message()
+    message_id = reply_msg.id if reply_msg else event.message.id
+
+    # Сохраняем настройки для ЭТОГО конкретного чата
+    ACTIVE_CHATS[chat_id] = {
+        "targets": targets,
+        "message_id": message_id,
+        "delay": timer_val
+    }
+
     if timer_val:
-        CURRENT_DELAY = timer_val
         delay_msg = f"{timer_val} сек."
     else:
-        CURRENT_DELAY = None
         delay_msg = "по умолчанию (10-15 сек)"
 
-    reply_msg = await event.get_reply_message()
-    if reply_msg:
-        ST_MESSAGE_ID = reply_msg.id
-        target_info = "на сообщение оппонента"
-    else:
-        ST_MESSAGE_ID = event.message.id
-        target_info = "на твою команду"
-
-    POSTING_ENABLED = True
     lines = "\n".join(f"{i+1}. {t}" for i, t in enumerate(targets))
-    await event.edit(f"Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}\nБот отвечает {target_info}.")
+    status_text = f"Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}."
+    
+    if os.path.exists('st.gif'):
+        await client.send_file(chat_id, 'st.gif', caption=status_text, reply_to=message_id)
+        await event.delete()
+    elif os.path.exists('st.mp4'):
+        await client.send_file(chat_id, 'st.mp4', caption=status_text, reply_to=message_id)
+        await event.delete()
+    else:
+        await event.edit(status_text)
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.sp$'))
 async def cmd_stop(event):
-    global POSTING_ENABLED
-    POSTING_ENABLED = False
-    await event.edit("Цикл отправки остановлен.")
+    chat_id = event.chat_id
+    if chat_id in ACTIVE_CHATS:
+        del ACTIVE_CHATS[chat_id]
+        await event.edit("Цикл отправки остановлен в этом чате.")
+    else:
+        await event.edit("В этом чате цикл не запущен.")
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 async def cmd_status(event):
-    delay_str = f"{CURRENT_DELAY} сек." if CURRENT_DELAY else f"по умолчанию ({DEFAULT_DELAY_MIN}-{DEFAULT_DELAY_MAX} сек.)"
-    text = (
-        f"Статус\n"
-        f"Отправка: {'вкл' if POSTING_ENABLED else 'выкл'}\n"
-        f"Задержка: {delay_str}\n"
-        f"Цели ({len(ACTIVE_TARGETS)}): {', '.join(ACTIVE_TARGETS) if ACTIVE_TARGETS else 'нет'}"
-    )
+    if not ACTIVE_CHATS:
+        await event.edit("Статус: нет активных чатов.")
+        return
+
+    text = "Статус\n"
+    text += "Активные чаты:\n"
+    for cid, data in ACTIVE_CHATS.items():
+        delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
+        targets_str = ", ".join(data['targets'])
+        text += f"- Чат {cid} | Задержка: {delay_str} | Цели: {targets_str}\n"
+    
     await event.edit(text)
 
 async def main():
@@ -258,33 +271,43 @@ async def main():
     
     while True:
         try:
-            if not POSTING_ENABLED or not ACTIVE_TARGETS or ST_CHAT_ID is None:
+            if not ACTIVE_CHATS:
                 await asyncio.sleep(1)
                 continue
+
+            # Проходимся по всем активным чатам и отправляем сообщения
+            for chat_id, data in list(ACTIVE_CHATS.items()):
+                targets = data["targets"]
+                message_id = data["message_id"]
+                delay = data["delay"]
+
+                left = next_prefix(len(targets))
+                right = next_suffix()
                 
-            left = next_prefix(len(ACTIVE_TARGETS))
-            right = next_suffix()
-            
-            if left is None or right is None:
-                print("Ожидание: нет фраз в prefix.txt или suffix.txt")
-                await asyncio.sleep(5)
-                continue
+                if left is None or right is None:
+                    print("Ожидание: нет фраз в prefix.txt или suffix.txt")
+                    await asyncio.sleep(5)
+                    continue
+                    
+                text = build_message(inject(left), inject(right), targets)
                 
-            text = build_message(inject(left), inject(right), ACTIVE_TARGETS)
-            
-            await client.send_message(ST_CHAT_ID, text, reply_to=ST_MESSAGE_ID)
-            print(f"Отправлено (задержка: {CURRENT_DELAY or 'дефолт'}): {text[:60]}...")
-            
-            if CURRENT_DELAY:
-                await asyncio.sleep(CURRENT_DELAY)
-            else:
-                await asyncio.sleep(random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX))
+                try:
+                    await client.send_message(chat_id, text, reply_to=message_id)
+                    print(f"[Чат {chat_id}] Отправлено: {text[:50]}...")
+                except errors.FloodWaitError as e:
+                    print(f"[Чат {chat_id}] FloodWait: ждём {e.seconds} сек.")
+                    await asyncio.sleep(e.seconds + 5)
+                except Exception as e:
+                    print(f"[Чат {chat_id}] Ошибка отправки: {e}")
                 
-        except errors.FloodWaitError as e:
-            print(f"FloodWait: ждём {e.seconds} сек.")
-            await asyncio.sleep(e.seconds + 5)
+                # Пауза для каждого чата своя
+                if delay:
+                    await asyncio.sleep(delay)
+                else:
+                    await asyncio.sleep(random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX))
+                
         except Exception as e:
-            print(f"Ошибка цикла: {e}. Перезапуск через 30 сек.")
+            print(f"Ошибка основного цикла: {e}. Перезапуск через 30 сек.")
             await asyncio.sleep(30)
 
 if __name__ == '__main__':
