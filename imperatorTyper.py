@@ -1,4 +1,3 @@
-
 import asyncio
 import random
 import os
@@ -45,7 +44,8 @@ ZAGLO_MAP = {
 }
 
 session_file = 'my_session'
-client = TelegramClient(session_file, api_id, api_hash, parse_mode='html')
+client = TelegramClient(session_file, api_id, api_hash)
+client.parse_mode = 'html'
 
 ACTIVE_CHATS = {}
 _suffix_queue = []
