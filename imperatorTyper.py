@@ -3,6 +3,7 @@ import random
 import os
 import io
 import qrcode
+import datetime
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
 
@@ -48,6 +49,8 @@ client = TelegramClient(session_file, api_id, api_hash)
 ACTIVE_CHATS = {}
 _suffix_queue = []
 REPLY_CHATS = set()
+LAST_OPPONENT_MSG = {}
+HOUR_NOTIFIED = {}
 
 REPLY_MAP = {
     'да': 'Пизда 🤣',
@@ -145,6 +148,13 @@ def st_media():
         return 'st.gif'
     if os.path.exists('st.mp4'):
         return 'st.mp4'
+    return None
+
+def timer_media():
+    if os.path.exists('timer.gif'):
+        return 'timer.gif'
+    if os.path.exists('timer.mp4'):
+        return 'timer.mp4'
     return None
 
 async def make_target(raw):
@@ -299,11 +309,13 @@ async def cmd_stop(event):
     chat_id = event.chat_id
     if chat_id in ACTIVE_CHATS:
         del ACTIVE_CHATS[chat_id]
+        LAST_OPPONENT_MSG.pop(chat_id, None)
+        HOUR_NOTIFIED.pop(chat_id, None)
         await event.edit("Цикл отправки остановлен в этом чате.")
     else:
         await event.edit("В этом чате цикл не запущен.")
 
-    @client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 async def cmd_status(event):
     if not ACTIVE_CHATS:
         text = "Статус: нет активных чатов."
@@ -315,19 +327,16 @@ async def cmd_status(event):
             mode_str = "suffix" if data.get("mode") == "suffix_only" else "prefix+suffix"
             reply_str = "реплай" if data.get("reply") else "без реплая"
             text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
-
     media = None
     if os.path.exists('ss.gif'):
         media = 'ss.gif'
     elif os.path.exists('ss.mp4'):
         media = 'ss.mp4'
-
     if media:
         await client.send_file(event.chat_id, media, caption=text)
         await event.delete()
     else:
         await event.edit(text)
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
 async def cmd_get_id(event):
@@ -388,6 +397,31 @@ async def auto_reply(event):
                 print(f"Авто-ответ ошибка: {e}")
             return
 
+@client.on(events.NewMessage(incoming=True))
+async def track_opponent(event):
+    chat_id = event.chat_id
+    if chat_id not in ACTIVE_CHATS:
+        return
+    if not event.text and not event.media:
+        return
+    sender = await event.get_sender()
+    if not sender:
+        return
+    name = sender.first_name or sender.username or str(sender.id)
+    user_link = f"[{name}](tg://user?id={sender.id})"
+    try:
+        msg_link = f"https://t.me/c/{str(chat_id).replace('-100', '')}/{event.id}"
+    except Exception:
+        msg_link = ""
+    now = datetime.datetime.now()
+    LAST_OPPONENT_MSG[chat_id] = {
+        "time": now,
+        "link": msg_link,
+        "user": user_link,
+        "msg_id": event.id,
+    }
+    HOUR_NOTIFIED[chat_id] = False
+
 async def main():
     print("Подключение к Telegram...")
     await client.connect()
@@ -434,6 +468,31 @@ async def main():
                 mode = data.get("mode", "prefix_suffix")
                 use_reply = data.get("reply", False)
                 message_id = data.get("message_id")
+
+                # --- проверка часа молчания ---
+                last = LAST_OPPONENT_MSG.get(chat_id)
+                if last and not HOUR_NOTIFIED.get(chat_id, False):
+                    elapsed = (datetime.datetime.now() - last["time"]).total_seconds()
+                    if elapsed >= 3600:
+                        time_str = last["time"].strftime("%Y-%m-%d %H:%M:%S")
+                        link = last.get("link", "")
+                        link_part = f" | [ссылка]({link})" if link else ""
+                        text_silence = (
+                            f"Час молчания\n"
+                            f"Цель - {last['user']}\n"
+                            f"Последнее сообщение - {time_str}{link_part}"
+                        )
+                        media = timer_media()
+                        try:
+                            if media:
+                                await client.send_file(chat_id, media, caption=text_silence)
+                            else:
+                                await client.send_message(chat_id, text_silence)
+                            print(f"[Чат {chat_id}] Отправлено уведомление о часе молчания")
+                        except Exception as e:
+                            print(f"[Чат {chat_id}] Ошибка уведомления: {e}")
+                        HOUR_NOTIFIED[chat_id] = True
+
                 right = next_suffix()
                 if right is None:
                     print("Ожидание: нет фраз в suffix.txt")
