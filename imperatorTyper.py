@@ -303,19 +303,31 @@ async def cmd_stop(event):
     else:
         await event.edit("В этом чате цикл не запущен.")
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
+    @client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 async def cmd_status(event):
     if not ACTIVE_CHATS:
-        await event.edit("Статус: нет активных чатов.")
-        return
-    text = "Статус\nАктивные чаты:\n"
-    for cid, data in ACTIVE_CHATS.items():
-        delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
-        targets_str = ", ".join(data['targets'])
-        mode_str = "suffix" if data.get("mode") == "suffix_only" else "prefix+suffix"
-        reply_str = "реплай" if data.get("reply") else "без реплая"
-        text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
-    await event.edit(text)
+        text = "Статус: нет активных чатов."
+    else:
+        text = "Статус\nАктивные чаты:\n"
+        for cid, data in ACTIVE_CHATS.items():
+            delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
+            targets_str = ", ".join(data['targets'])
+            mode_str = "suffix" if data.get("mode") == "suffix_only" else "prefix+suffix"
+            reply_str = "реплай" if data.get("reply") else "без реплая"
+            text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
+
+    media = None
+    if os.path.exists('ss.gif'):
+        media = 'ss.gif'
+    elif os.path.exists('ss.mp4'):
+        media = 'ss.mp4'
+
+    if media:
+        await client.send_file(event.chat_id, media, caption=text)
+        await event.delete()
+    else:
+        await event.edit(text)
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
 async def cmd_get_id(event):
