@@ -185,6 +185,18 @@ def timer_media():
         return 'timer.mp4'
     return None
 
+def help_media(prefix):
+    if os.path.exists(f'{prefix}.gif'):
+        return f'{prefix}.gif'
+    if os.path.exists(f'{prefix}.mp4'):
+        return f'{prefix}.mp4'
+    if prefix != 'help':
+        if os.path.exists('help.gif'):
+            return 'help.gif'
+        if os.path.exists('help.mp4'):
+            return 'help.mp4'
+    return None
+
 async def make_target(raw):
     if raw.startswith('@'):
         uname = raw[1:]
@@ -271,57 +283,96 @@ def build_jm_text(phrases, targets):
             mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
     return f"{escape_html(phrase)} {' '.join(mentions)}".strip()
 
-HELP_TEXT = """<b>Меню юзербота</b>
+HELP_MAIN = """<b>Меню юзербота</b>
 
-<b>Запуск цикла</b>
-<code>.st @user [n]</code> — prefix + suffix, тег по юзернейму (реплай)
-<code>.st 123456 [n]</code> — prefix + suffix, тег по ID (весь текст кликабельный)
-<code>.stl @user [n]</code> — только suffix, тег по юзернейму
-<code>.stl 123456 [n]</code> — только suffix, тег по ID (весь текст кликабельный)
+<code>.st help</code> — команды цикла
+<code>.r help</code> — авто-ответы
+<code>.t help</code> — таймер молчания
+<code>.i help</code> — информация
+<code>.zs</code> — замена букв (вкл/выкл)
+<code>.tz</code> — закрепление таймера (вкл/выкл)
+"""
+
+HELP_ST = """<b>Цикл</b>
+
+<code>.st @user [n]</code> — prefix + suffix (реплай)
+<code>.st 123456 [n]</code> — prefix + suffix (ID, весь текст кликабельный)
+<code>.stl @user [n]</code> — только suffix (реплай)
+<code>.stl 123456 [n]</code> — только suffix (ID, весь текст кликабельный)
 <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
-<code>.jm @user [n]</code> — Japan Mode (фразы из japanMode.txt, весь текст кликабельный)
-<code>.sp</code> — остановить цикл в этом чате
+<code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
+<code>.sp</code> — стоп в этом чате
+<code>.sp &lt;id&gt;</code> — стоп в указанном чате
 <code>.ss</code> — статус активных чатов
-<code>.zs</code> — вкл/выкл замену букв (загло)
 
-<i>Если команда вызвана РЕПЛАЕМ на сообщение — бот отвечает реплаем.
-Без реплая — шлёт обычным сообщением.</i>
+<i>Реплай на сообщение — бот отвечает реплаем.
+Без реплая — обычным сообщением.</i>
+"""
 
-<b>Таймер молчания</b>
-<code>.timer 30m</code> — 30 минут
-<code>.timer 2h</code> — 2 часа
-<code>.timer 0</code> — сбросить на дефолт (1 час)
-<code>.timer off &lt;id&gt;</code> — выключить в указанном чате
-<code>.timer</code> — показать текущий
-<code>.tz</code> — вкл/выкл закрепление таймера
+HELP_R = """<b>Авто-ответы</b>
 
-<b>Авто-ответы</b>
 <code>.r &lt;id&gt;</code> — вкл. в указанном чате
 <code>.r off &lt;id&gt;</code> — выкл. в указанном чате
 <code>.r list</code> — список триггер-слов
-<code>.r add слово - ответ</code> — добавить триггер
-<code>.r del N</code> — удалить триггер по номеру
+<code>.r add слово - ответ</code> — добавить
+<code>.r del N</code> — удалить по номеру
+"""
 
-<b>Информация</b>
+HELP_T = """<b>Таймер молчания</b>
+
+<code>.timer 30m</code> — 30 минут
+<code>.timer 2h</code> — 2 часа
+<code>.timer 0</code> — сброс на дефолт (1 час)
+<code>.timer off &lt;id&gt;</code> — выкл. в указанном чате
+<code>.timer</code> — показать текущий
+<code>.tz</code> — вкл/выкл закрепление
+"""
+
+HELP_I = """<b>Информация</b>
+
 <code>.id</code> / <code>.айди</code> — реплай → данные человека
 <code>.id</code> без реплая → ID чата
+<code>.ss</code> — статус активных чатов
 """
+
+async def send_help(event, text, prefix='help'):
+    media = help_media(prefix)
+    if media and len(text) <= 1024:
+        await client.send_file(event.chat_id, media, caption=text, parse_mode='html')
+        await event.delete()
+    elif media:
+        await client.send_file(event.chat_id, media)
+        await client.send_message(event.chat_id, text, parse_mode='html')
+        await event.delete()
+    else:
+        await event.edit(text, parse_mode='html')
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.help$'))
 async def cmd_help(event):
-    if os.path.exists('help.gif'):
-        await client.send_file(event.chat_id, 'help.gif', caption=HELP_TEXT, parse_mode='html')
-        await event.delete()
-    elif os.path.exists('help.mp4'):
-        await client.send_file(event.chat_id, 'help.mp4', caption=HELP_TEXT, parse_mode='html')
-        await event.delete()
-    else:
-        await event.edit(HELP_TEXT, parse_mode='html')
+    await send_help(event, HELP_MAIN, 'help')
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.st\s+help$'))
+async def cmd_st_help(event):
+    await send_help(event, HELP_ST, 'sthelp')
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+help$'))
+async def cmd_r_help(event):
+    await send_help(event, HELP_R, 'rhelp')
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.t\s+help$'))
+async def cmd_t_help(event):
+    await send_help(event, HELP_T, 'thelp')
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.i\s+help$'))
+async def cmd_i_help(event):
+    await send_help(event, HELP_I, 'ihelp')
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.st(?:\s+(.*))?$'))
 async def cmd_start(event):
     raw = event.pattern_match.group(1)
+    if raw and raw.strip() == 'help':
+        return
     chat_id = event.chat_id
     targets, timer_val = await parse_st_args(raw)
     if not targets:
@@ -448,16 +499,23 @@ async def cmd_jm(event):
     status_text = f"Japan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
     await event.edit(status_text)
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.sp$'))
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.sp(?:\s+(-?\d+))?$'))
 async def cmd_stop(event):
-    chat_id = event.chat_id
+    arg = event.pattern_match.group(1)
+    chat_id = int(arg) if arg else event.chat_id
     if chat_id in ACTIVE_CHATS:
         del ACTIVE_CHATS[chat_id]
         LAST_OPPONENT_MSG.pop(chat_id, None)
         HOUR_NOTIFIED.pop(chat_id, None)
-        await event.edit("Цикл отправки остановлен в этом чате.")
+        if arg:
+            await event.edit(f"Цикл отправки остановлен в чате {chat_id}.")
+        else:
+            await event.edit("Цикл отправки остановлен в этом чате.")
     else:
-        await event.edit("В этом чате цикл не запущен.")
+        if arg:
+            await event.edit(f"В чате {chat_id} цикл не запущен.")
+        else:
+            await event.edit("В этом чате цикл не запущен.")
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
 async def cmd_status(event):
@@ -562,17 +620,22 @@ async def cmd_timer(event):
         TIMER_SECONDS[chat_id] = seconds
         await event.edit(f"Таймер молчания установлен: {seconds} сек.")
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+(-?\d+)$'))
-async def cmd_reply_on_id(event):
-    chat_id = int(event.pattern_match.group(1))
-    REPLY_CHATS.add(chat_id)
-    await event.edit(f"Авто-ответы включены в чате {chat_id}")
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r(?:\s+(off)\s+(-?\d+)|(?:\s+(-?\d+)))?$'))
+async def cmd_r(event):
+    off = event.pattern_match.group(1)
+    off_id = event.pattern_match.group(2)
+    on_id = event.pattern_match.group(3)
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+off\s+(-?\d+)$'))
-async def cmd_reply_off_id(event):
-    chat_id = int(event.pattern_match.group(1))
-    REPLY_CHATS.discard(chat_id)
-    await event.edit(f"Авто-ответы выключены в чате {chat_id}")
+    if off == 'off' and off_id:
+        chat_id = int(off_id)
+        REPLY_CHATS.discard(chat_id)
+        await event.edit(f"Авто-ответы выключены в чате {chat_id}")
+    elif on_id:
+        chat_id = int(on_id)
+        REPLY_CHATS.add(chat_id)
+        await event.edit(f"Авто-ответы включены в чате {chat_id}")
+    else:
+        await event.edit("Используй: .r <id> или .r off <id>")
 
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+list$'))
 async def cmd_reply_list(event):
