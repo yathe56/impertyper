@@ -119,6 +119,18 @@ def load_suffixes():
         print("Файл suffix.txt не найден!")
     return items
 
+def load_jm_phrases():
+    items = []
+    try:
+        with open('japanMode.txt', encoding='utf-8') as f:
+            for line in f:
+                line = line.strip()
+                if line and not line.startswith('#'):
+                    items.append(line)
+    except FileNotFoundError:
+        print("Файл japanMode.txt не найден!")
+    return items
+
 def next_prefix(count):
     items = load_prefixes()
     if not items:
@@ -244,6 +256,21 @@ def build_suffix_only(targets):
         return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
     return body
 
+def build_jm_text(phrases, targets):
+    if not phrases:
+        return None
+    phrase = random.choice(phrases)
+    if len(targets) == 1:
+        uid, name, is_id, uname = targets[0]
+        if uid:
+            return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
+        return escape_html(phrase)
+    mentions = []
+    for uid, name, is_id, uname in targets:
+        if uid:
+            mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
+    return f"{escape_html(phrase)} {' '.join(mentions)}".strip()
+
 HELP_TEXT = """<b>Меню юзербота</b>
 
 <b>Запуск цикла</b>
@@ -253,6 +280,7 @@ HELP_TEXT = """<b>Меню юзербота</b>
 <code>.stl 123456 [n]</code> — только suffix, тег по ID (весь текст кликабельный)
 <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
+<code>.jm @user [n]</code> — Japan Mode (фразы из japanMode.txt, весь текст кликабельный)
 <code>.sp</code> — остановить цикл в этом чате
 <code>.ss</code> — статус активных чатов
 <code>.zs</code> — вкл/выкл замену букв (загло)
@@ -399,6 +427,27 @@ async def cmd_start_phl(event):
     status_text = f"Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
     await event.edit(status_text)
 
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.jm(?:\s+(.*))?$'))
+async def cmd_jm(event):
+    raw = event.pattern_match.group(1)
+    chat_id = event.chat_id
+    targets, timer_val = await parse_st_args(raw)
+    if not targets:
+        await event.edit("Укажи цель: .jm @user1 [n] или .jm 123456 [n]")
+        return
+    reply_msg = await event.get_reply_message()
+    message_id = reply_msg.id if reply_msg else None
+    use_reply = reply_msg is not None
+    ACTIVE_CHATS[chat_id] = {
+        "targets": targets, "mode": "japan_mode",
+        "reply": use_reply, "message_id": message_id, "delay": timer_val,
+    }
+    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+    reply_str = "с реплаем" if use_reply else "без реплая"
+    status_text = f"Japan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
+    await event.edit(status_text)
+
 @client.on(events.NewMessage(outgoing=True, pattern=r'^\.sp$'))
 async def cmd_stop(event):
     chat_id = event.chat_id
@@ -419,7 +468,13 @@ async def cmd_status(event):
         for cid, data in ACTIVE_CHATS.items():
             delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
             targets_str = format_targets(data['targets'])
-            mode_str = "suffix" if data.get("mode") == "suffix_only" else "prefix+suffix"
+            mode = data.get("mode")
+            if mode == "japan_mode":
+                mode_str = "jm"
+            elif mode == "suffix_only":
+                mode_str = "suffix"
+            else:
+                mode_str = "prefix+suffix"
             reply_str = "реплай" if data.get("reply") else "без реплая"
             text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
     media = None
@@ -706,7 +761,14 @@ async def main():
                     await asyncio.sleep(5)
                     continue
 
-                if mode == "suffix_only":
+                if mode == "japan_mode":
+                    phrases = load_jm_phrases()
+                    text = build_jm_text(phrases, targets)
+                    if text is None:
+                        print("Ожидание: нет фраз в japanMode.txt")
+                        await asyncio.sleep(5)
+                        continue
+                elif mode == "suffix_only":
                     text = build_suffix_only(targets)
                 else:
                     left = next_prefix(len(targets))
