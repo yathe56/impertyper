@@ -2,6 +2,7 @@ import asyncio
 import random
 import os
 import io
+import tempfile
 import qrcode
 import datetime
 from telethon import TelegramClient, events, errors
@@ -60,6 +61,7 @@ LAST_OPPONENT_MSG = {}
 HOUR_NOTIFIED = {}
 TIMER_SECONDS = {}
 INJECT_ENABLED = False
+PIN_TIMER = False
 
 REPLY_MAP = {
     'да': 'Пизда 🤣',
@@ -262,7 +264,9 @@ HELP_TEXT = """<b>Меню юзербота</b>
 <code>.timer 30m</code> — 30 минут
 <code>.timer 2h</code> — 2 часа
 <code>.timer 0</code> — сбросить на дефолт (1 час)
+<code>.timer off &lt;id&gt;</code> — выключить в указанном чате
 <code>.timer</code> — показать текущий
+<code>.tz</code> — вкл/выкл закрепление таймера
 
 <b>Авто-ответы</b>
 <code>.r &lt;id&gt;</code> — вкл. в указанном чате
@@ -458,11 +462,28 @@ async def cmd_zs(event):
     state = "включена" if INJECT_ENABLED else "выключена"
     await event.edit(f"Замена букв (загло): {state}")
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(\d+)\s*([hm]?))?$'))
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.tz$'))
+async def cmd_tz(event):
+    global PIN_TIMER
+    PIN_TIMER = not PIN_TIMER
+    state = "включено" if PIN_TIMER else "выключено"
+    await event.edit(f"Закрепление таймера: {state}")
+
+@client.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(off)\s+(-?\d+)|(\d+)\s*([hm]?))?$'))
 async def cmd_timer(event):
     chat_id = event.chat_id
-    arg = event.pattern_match.group(1)
-    unit = event.pattern_match.group(2)
+    off = event.pattern_match.group(1)
+    off_id = event.pattern_match.group(2)
+    arg = event.pattern_match.group(3)
+    unit = event.pattern_match.group(4)
+
+    if off == 'off':
+        target_chat = int(off_id)
+        TIMER_SECONDS.pop(target_chat, None)
+        LAST_OPPONENT_MSG.pop(target_chat, None)
+        HOUR_NOTIFIED.pop(target_chat, None)
+        await event.edit(f"Таймер молчания выключен в чате {target_chat}.")
+        return
 
     if not arg:
         current = TIMER_SECONDS.get(chat_id, 3600)
@@ -479,6 +500,8 @@ async def cmd_timer(event):
 
     if seconds <= 0:
         TIMER_SECONDS.pop(chat_id, None)
+        LAST_OPPONENT_MSG.pop(chat_id, None)
+        HOUR_NOTIFIED.pop(chat_id, None)
         await event.edit("Таймер молчания сброшен на дефолт (3600 сек).")
     else:
         TIMER_SECONDS[chat_id] = seconds
@@ -550,6 +573,19 @@ async def track_opponent(event):
     sender = await event.get_sender()
     if not sender:
         return
+
+    targets = ACTIVE_CHATS[chat_id].get("targets", [])
+    is_target = False
+    for uid, name, is_id, uname in targets:
+        if uid and sender.id == uid:
+            is_target = True
+            break
+        if uname and getattr(sender, 'username', None) and sender.username.lower() == uname.lower():
+            is_target = True
+            break
+    if not is_target:
+        return
+
     name = sender.first_name or sender.username or str(sender.id)
     if getattr(sender, 'username', None):
         user_link = f"@{sender.username}"
@@ -571,6 +607,7 @@ async def track_opponent(event):
         "link": msg_link,
         "user": user_link,
         "msg_id": event.id,
+        "target_id": sender.id,
     }
     HOUR_NOTIFIED[chat_id] = False
 
@@ -623,40 +660,45 @@ async def main():
 
                 last = LAST_OPPONENT_MSG.get(chat_id)
                 if last and not HOUR_NOTIFIED.get(chat_id, False):
-                    elapsed = (datetime.datetime.now() - last["time"]).total_seconds()
-                    threshold = TIMER_SECONDS.get(chat_id, 3600)
-                    if elapsed >= threshold:
-                        time_str = last["time"].strftime("%Y-%m-%d %H:%M:%S")
-                        link = last.get("link", "")
-                        link_part = f' | <a href="{link}">ссылка</a>' if link else ""
-                        if threshold == 3600:
-                            title = "Час молчания"
-                        elif threshold == 60:
-                            title = "Минута молчания"
-                        else:
-                            title = f"Молчание {threshold} сек."
-                        text_silence = (
-                            f"{title}\n"
-                            f"Цель - {last['user']}\n"
-                            f"Последнее сообщение - {time_str}{link_part}"
-                        )
-                        media = timer_media()
-                        try:
-                            if media:
-                                sent = await client.send_file(chat_id, media, caption=text_silence, parse_mode='html')
+                    target_ids = {uid for uid, _, _, _ in targets if uid}
+                    if last.get("target_id") not in target_ids:
+                        HOUR_NOTIFIED[chat_id] = False
+                    else:
+                        elapsed = (datetime.datetime.now() - last["time"]).total_seconds()
+                        threshold = TIMER_SECONDS.get(chat_id, 3600)
+                        if elapsed >= threshold:
+                            time_str = last["time"].strftime("%Y-%m-%d %H:%M:%S")
+                            link = last.get("link", "")
+                            link_part = f' | <a href="{link}">ссылка</a>' if link else ""
+                            if threshold == 3600:
+                                title = "Час молчания"
+                            elif threshold == 60:
+                                title = "Минута молчания"
                             else:
-                                sent = await client.send_message(chat_id, text_silence, parse_mode='html')
-                            print(f"[Чат {chat_id}] Отправлено уведомление о молчании")
+                                title = f"Молчание {threshold} сек."
+                            text_silence = (
+                                f"{title}\n"
+                                f"Цель - {last['user']}\n"
+                                f"Последнее сообщение - {time_str}{link_part}"
+                            )
+                            media = timer_media()
                             try:
-                                await client.pin_message(chat_id, sent.id, notify=False)
-                                print(f"[Чат {chat_id}] Уведомление закреплено")
-                            except errors.ChatAdminRequiredError:
-                                print(f"[Чат {chat_id}] Нет прав на закрепление (не админ)")
+                                if media:
+                                    sent = await client.send_file(chat_id, media, caption=text_silence, parse_mode='html')
+                                else:
+                                    sent = await client.send_message(chat_id, text_silence, parse_mode='html')
+                                print(f"[Чат {chat_id}] Отправлено уведомление о молчании")
+                                if PIN_TIMER:
+                                    try:
+                                        await client.pin_message(chat_id, sent.id, notify=False)
+                                        print(f"[Чат {chat_id}] Уведомление закреплено")
+                                    except errors.ChatAdminRequiredError:
+                                        print(f"[Чат {chat_id}] Нет прав на закрепление (не админ)")
+                                    except Exception as e:
+                                        print(f"[Чат {chat_id}] Ошибка закрепления: {e}")
                             except Exception as e:
-                                print(f"[Чат {chat_id}] Ошибка закрепления: {e}")
-                        except Exception as e:
-                            print(f"[Чат {chat_id}] Ошибка уведомления: {e}")
-                        HOUR_NOTIFIED[chat_id] = True
+                                print(f"[Чат {chat_id}] Ошибка уведомления: {e}")
+                            HOUR_NOTIFIED[chat_id] = True
 
                 right = next_suffix()
                 if right is None:
@@ -677,13 +719,20 @@ async def main():
                 photo = data.get("photo")
                 try:
                     if photo is not None:
-                        buf = io.BytesIO()
-                        await client.download_media(photo, file=buf)
-                        buf.seek(0)
-                        await client.send_file(
-                            chat_id, buf, caption=text, parse_mode='html',
-                            reply_to=message_id if (use_reply and message_id) else None
-                        )
+                        with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
+                            tmp_path = tmp.name
+                        try:
+                            await client.download_media(photo, file=tmp_path)
+                            await client.send_file(
+                                chat_id, tmp_path, caption=text, parse_mode='html',
+                                force_document=False,
+                                reply_to=message_id if (use_reply and message_id) else None
+                            )
+                        finally:
+                            try:
+                                os.remove(tmp_path)
+                            except Exception:
+                                pass
                     elif use_reply and message_id:
                         await client.send_message(chat_id, text, reply_to=message_id, parse_mode='html')
                     else:
