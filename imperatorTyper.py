@@ -8,8 +8,36 @@ import datetime
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
 
-api_id = int(os.environ.get("TG_API_ID", 123456))
-api_hash = os.environ.get("TG_API_HASH", "your_api_hash")
+# --- API-ключи для 4 аккаунтов (можно один на всех) ---
+DEFAULT_API_ID = int(os.environ.get("TG_API_ID", 123456))
+DEFAULT_API_HASH = os.environ.get("TG_API_HASH", "your_api_hash")
+
+ACCOUNTS = [
+    {
+        "name": "acc1",
+        "session": "my_session",
+        "api_id": int(os.environ.get("TG_API_ID_1", DEFAULT_API_ID)),
+        "api_hash": os.environ.get("TG_API_HASH_1", DEFAULT_API_HASH),
+    },
+    {
+        "name": "acc2",
+        "session": "my_session2",
+        "api_id": int(os.environ.get("TG_API_ID_2", DEFAULT_API_ID)),
+        "api_hash": os.environ.get("TG_API_HASH_2", DEFAULT_API_HASH),
+    },
+    {
+        "name": "acc3",
+        "session": "my_session3",
+        "api_id": int(os.environ.get("TG_API_ID_3", DEFAULT_API_ID)),
+        "api_hash": os.environ.get("TG_API_HASH_3", DEFAULT_API_HASH),
+    },
+    {
+        "name": "acc4",
+        "session": "my_session4",
+        "api_id": int(os.environ.get("TG_API_ID_4", DEFAULT_API_ID)),
+        "api_hash": os.environ.get("TG_API_HASH_4", DEFAULT_API_HASH),
+    },
+]
 
 DEFAULT_DELAY_MIN = 5
 DEFAULT_DELAY_MAX = 15
@@ -50,20 +78,7 @@ ZAGLO_MAP = {
     'я': ['ý', 'ÿ'], 'Я': ['Ý', 'Ÿ'],
 }
 
-session_file = 'my_session'
-client = TelegramClient(session_file, api_id, api_hash)
-client.parse_mode = 'html'
-
-ACTIVE_CHATS = {}
-_suffix_queue = []
-REPLY_CHATS = set()
-LAST_OPPONENT_MSG = {}
-HOUR_NOTIFIED = {}
-TIMER_SECONDS = {}
-INJECT_ENABLED = False
-PIN_TIMER = False
-
-REPLY_MAP = {
+DEFAULT_REPLY_MAP = {
     'да': 'Пизда 🤣',
     'пошел нахуй': 'Кусай захуй 😂',
     'иди нахуй': 'Кусай захуй 😂',
@@ -77,8 +92,8 @@ REPLY_MAP = {
 def escape_html(s):
     return s.replace('&', '&amp;').replace('<', '&lt;').replace('>', '&gt;')
 
-def inject(text):
-    if not INJECT_ENABLED:
+def inject_text(text, enabled):
+    if not enabled:
         return text
     chars = list(text)
     positions = [i for i, c in enumerate(chars) if c in ZAGLO_MAP]
@@ -143,16 +158,6 @@ def next_prefix(count):
         return random.choice(universal)
     return random.choice([t for _, t in items])
 
-def next_suffix():
-    global _suffix_queue
-    if not _suffix_queue:
-        items = load_suffixes()
-        if not items:
-            return None
-        _suffix_queue = items[:]
-        random.shuffle(_suffix_queue)
-    return _suffix_queue.pop(0)
-
 def build_message(left, right, mentions):
     if '...' not in left:
         head = left + ' ' + ' '.join(mentions)
@@ -196,92 +201,6 @@ def help_media(prefix):
         if os.path.exists('help.mp4'):
             return 'help.mp4'
     return None
-
-async def make_target(raw):
-    if raw.startswith('@'):
-        uname = raw[1:]
-        try:
-            user = await client.get_entity(raw)
-            name = user.first_name or user.username or uname
-            return user.id, escape_html(name), False, user.username or uname
-        except Exception:
-            return None, escape_html(uname), False, uname
-    try:
-        uid = int(raw)
-        user = await client.get_entity(uid)
-        name = user.first_name or user.username or str(uid)
-        return uid, escape_html(name), True, None
-    except Exception:
-        uid = int(raw)
-        return uid, str(uid), True, None
-
-async def parse_st_args(raw):
-    targets = []
-    timer_val = None
-    if raw:
-        for p in raw.split():
-            if p.startswith('@'):
-                targets.append(await make_target(p))
-            elif p.lstrip('-').isdigit():
-                if p.startswith('-') or len(p) > 6:
-                    targets.append(await make_target(p))
-                else:
-                    timer_val = int(p)
-    return targets, timer_val
-
-def format_targets(targets):
-    return ", ".join(name for _, name, _, _ in targets)
-
-def build_full_text(left, right, targets):
-    mentions = []
-    for uid, name, is_id, uname in targets:
-        if is_id and uid:
-            mentions.append(name)
-        elif uname:
-            mentions.append(f"@{uname}")
-        else:
-            mentions.append(name)
-
-    body = build_message(inject(left), inject(right), mentions)
-
-    if len(targets) == 1 and targets[0][2] and targets[0][0]:
-        uid = targets[0][0]
-        return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
-    return body
-
-def build_suffix_only(targets):
-    right_clean = inject(next_suffix() or "")
-
-    mentions = []
-    for uid, name, is_id, uname in targets:
-        if is_id and uid:
-            mentions.append(name)
-        elif uname:
-            mentions.append(f"@{uname}")
-        else:
-            mentions.append(name)
-
-    body = f"{right_clean} {' '.join(mentions)}".strip()
-
-    if len(targets) == 1 and targets[0][2] and targets[0][0]:
-        uid = targets[0][0]
-        return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
-    return body
-
-def build_jm_text(phrases, targets):
-    if not phrases:
-        return None
-    phrase = random.choice(phrases)
-    if len(targets) == 1:
-        uid, name, is_id, uname = targets[0]
-        if uid:
-            return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
-        return escape_html(phrase)
-    mentions = []
-    for uid, name, is_id, uname in targets:
-        if uid:
-            mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
-    return f"{escape_html(phrase)} {' '.join(mentions)}".strip()
 
 HELP_MAIN = """<b>Панхрония бот</b>
 
@@ -344,525 +263,649 @@ HELP_I = """<b>Панхрония бот</b>
 <code>.ss</code> — статус активных чатов
 """
 
-async def send_help(event, text, prefix='help'):
-    media = help_media(prefix)
-    if media and len(text) <= 1024:
-        await client.send_file(event.chat_id, media, caption=text, parse_mode='html')
-        await event.delete()
-    elif media:
-        await client.send_file(event.chat_id, media)
-        await client.send_message(event.chat_id, text, parse_mode='html')
-        await event.delete()
-    else:
-        await event.edit(text, parse_mode='html')
+class BotInstance:
+    def __init__(self, name, client):
+        self.name = name
+        self.client = client
+        self.active_chats = {}
+        self.suffix_queue = []
+        self.reply_chats = set()
+        self.last_opponent_msg = {}
+        self.hour_notified = {}
+        self.timer_seconds = {}
+        self.inject_enabled = False
+        self.pin_timer = False
+        self.reply_map = dict(DEFAULT_REPLY_MAP)
+        self.worker_tasks = {}
+        self._register_handlers()
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.help$'))
-async def cmd_help(event):
-    await send_help(event, HELP_MAIN, 'help')
+    def log(self, msg):
+        print(f"[{self.name}] {msg}")
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.st\s+help$'))
-async def cmd_st_help(event):
-    await send_help(event, HELP_ST, 'sthelp')
+    # ---------- утилиты ----------
+    def next_suffix(self):
+        if not self.suffix_queue:
+            items = load_suffixes()
+            if not items:
+                return None
+            self.suffix_queue = items[:]
+            random.shuffle(self.suffix_queue)
+        return self.suffix_queue.pop(0)
 
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+help$'))
-async def cmd_r_help(event):
-    await send_help(event, HELP_R, 'rhelp')
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.t\s+help$'))
-async def cmd_t_help(event):
-    await send_help(event, HELP_T, 'thelp')
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.i\s+help$'))
-async def cmd_i_help(event):
-    await send_help(event, HELP_I, 'ihelp')
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.st(?:\s+(.*))?$'))
-async def cmd_start(event):
-    raw = event.pattern_match.group(1)
-    if raw and raw.strip() == 'help':
-        return
-    chat_id = event.chat_id
-    targets, timer_val = await parse_st_args(raw)
-    if not targets:
-        await event.edit("Укажи цели: .st @user1 или .st @user1 45")
-        return
-    reply_msg = await event.get_reply_message()
-    message_id = reply_msg.id if reply_msg else None
-    use_reply = reply_msg is not None
-    ACTIVE_CHATS[chat_id] = {
-        "targets": targets, "mode": "prefix_suffix",
-        "reply": use_reply, "message_id": message_id, "delay": timer_val,
-    }
-    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
-    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
-    reply_str = "с реплаем" if use_reply else "без реплая"
-    status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
-    media = st_media()
-    if media:
-        kwargs = {'caption': status_text, 'parse_mode': 'html'}
-        if use_reply and message_id:
-            kwargs['reply_to'] = message_id
-        await client.send_file(chat_id, media, **kwargs)
-        await event.delete()
-    else:
-        await event.edit(status_text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.stl(?:\s+(.*))?$'))
-async def cmd_start_l(event):
-    raw = event.pattern_match.group(1)
-    chat_id = event.chat_id
-    targets, timer_val = await parse_st_args(raw)
-    if not targets:
-        await event.edit("Укажи цели: .stl @user1 или .stl @user1 45")
-        return
-    reply_msg = await event.get_reply_message()
-    message_id = reply_msg.id if reply_msg else None
-    use_reply = reply_msg is not None
-    ACTIVE_CHATS[chat_id] = {
-        "targets": targets, "mode": "suffix_only",
-        "reply": use_reply, "message_id": message_id, "delay": timer_val,
-    }
-    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
-    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
-    reply_str = "с реплаем" if use_reply else "без реплая"
-    status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
-    media = st_media()
-    if media:
-        kwargs = {'caption': status_text, 'parse_mode': 'html'}
-        if use_reply and message_id:
-            kwargs['reply_to'] = message_id
-        await client.send_file(chat_id, media, **kwargs)
-        await event.delete()
-    else:
-        await event.edit(status_text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.stph(?:\s+(.*))?$'))
-async def cmd_start_ph(event):
-    if not event.photo:
-        await event.edit("Отправь ФОТО с подписью .stph @user (команда должна быть в подписи к фото).")
-        return
-    raw = event.pattern_match.group(1)
-    chat_id = event.chat_id
-    targets, timer_val = await parse_st_args(raw)
-    if not targets:
-        await event.edit("Укажи цель: .stph @user1 [n]")
-        return
-    reply_msg = await event.get_reply_message()
-    message_id = reply_msg.id if reply_msg else None
-    use_reply = reply_msg is not None
-    ACTIVE_CHATS[chat_id] = {
-        "targets": targets, "mode": "prefix_suffix",
-        "reply": use_reply, "message_id": message_id, "delay": timer_val,
-        "photo": event.photo,
-    }
-    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
-    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
-    reply_str = "с реплаем" if use_reply else "без реплая"
-    status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
-    await event.edit(status_text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.stphl(?:\s+(.*))?$'))
-async def cmd_start_phl(event):
-    if not event.photo:
-        await event.edit("Отправь ФОТО с подписью .stphl @user (команда должна быть в подписи к фото).")
-        return
-    raw = event.pattern_match.group(1)
-    chat_id = event.chat_id
-    targets, timer_val = await parse_st_args(raw)
-    if not targets:
-        await event.edit("Укажи цель: .stphl @user1 [n]")
-        return
-    reply_msg = await event.get_reply_message()
-    message_id = reply_msg.id if reply_msg else None
-    use_reply = reply_msg is not None
-    ACTIVE_CHATS[chat_id] = {
-        "targets": targets, "mode": "suffix_only",
-        "reply": use_reply, "message_id": message_id, "delay": timer_val,
-        "photo": event.photo,
-    }
-    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
-    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
-    reply_str = "с реплаем" if use_reply else "без реплая"
-    status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
-    await event.edit(status_text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.jm(?:\s+(.*))?$'))
-async def cmd_jm(event):
-    raw = event.pattern_match.group(1)
-    chat_id = event.chat_id
-    targets, timer_val = await parse_st_args(raw)
-    if not targets:
-        await event.edit("Укажи цель: .jm @user1 [n] или .jm 123456 [n]")
-        return
-    reply_msg = await event.get_reply_message()
-    message_id = reply_msg.id if reply_msg else None
-    use_reply = reply_msg is not None
-    ACTIVE_CHATS[chat_id] = {
-        "targets": targets, "mode": "japan_mode",
-        "reply": use_reply, "message_id": message_id, "delay": timer_val,
-    }
-    delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
-    lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
-    reply_str = "с реплаем" if use_reply else "без реплая"
-    status_text = f"Панхрония бот — Japan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
-    await event.edit(status_text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.sp(?:\s+(-?\d+))?$'))
-async def cmd_stop(event):
-    arg = event.pattern_match.group(1)
-    chat_id = int(arg) if arg else event.chat_id
-    if chat_id in ACTIVE_CHATS:
-        del ACTIVE_CHATS[chat_id]
-        LAST_OPPONENT_MSG.pop(chat_id, None)
-        HOUR_NOTIFIED.pop(chat_id, None)
-        if arg:
-            await event.edit(f"Цикл отправки остановлен в чате {chat_id}.")
-        else:
-            await event.edit("Цикл отправки остановлен в этом чате.")
-    else:
-        if arg:
-            await event.edit(f"В чате {chat_id} цикл не запущен.")
-        else:
-            await event.edit("В этом чате цикл не запущен.")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
-async def cmd_status(event):
-    if not ACTIVE_CHATS:
-        text = "Панхрония бот — статус: нет активных чатов."
-    else:
-        text = "Панхрония бот — статус\nАктивные чаты:\n"
-        for cid, data in ACTIVE_CHATS.items():
-            delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
-            targets_str = format_targets(data['targets'])
-            mode = data.get("mode")
-            if mode == "japan_mode":
-                mode_str = "jm"
-            elif mode == "suffix_only":
-                mode_str = "suffix"
-            else:
-                mode_str = "prefix+suffix"
-            reply_str = "реплай" if data.get("reply") else "без реплая"
-            text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
-    media = None
-    if os.path.exists('ss.gif'):
-        media = 'ss.gif'
-    elif os.path.exists('ss.mp4'):
-        media = 'ss.mp4'
-    if media:
-        await client.send_file(event.chat_id, media, caption=text)
-        await event.delete()
-    else:
-        await event.edit(text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
-async def cmd_get_id(event):
-    reply_msg = await event.get_reply_message()
-    if not reply_msg:
-        await event.edit(f"ID этого чата: {event.chat_id}")
-        return
-    sender = await reply_msg.get_sender()
-    if not sender:
-        await event.edit("Не удалось получить данные отправителя.")
-        return
-    user_id = sender.id
-    username = f"@{sender.username}" if sender.username else "нет юзернейма"
-    first_name = sender.first_name or "Без имени"
-    text = (
-        f"Данные пользователя:\n"
-        f"Имя: {escape_html(first_name)}\n"
-        f"Юзернейм: {username}\n"
-        f"ID: {user_id}\n"
-        f"ID чата: {event.chat_id}"
-    )
-    await event.edit(text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.zs$'))
-async def cmd_zs(event):
-    global INJECT_ENABLED
-    INJECT_ENABLED = not INJECT_ENABLED
-    state = "включена" if INJECT_ENABLED else "выключена"
-    await event.edit(f"Замена букв (загло): {state}")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.tz$'))
-async def cmd_tz(event):
-    global PIN_TIMER
-    PIN_TIMER = not PIN_TIMER
-    state = "включено" if PIN_TIMER else "выключено"
-    await event.edit(f"Закрепление таймера: {state}")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(off)\s+(-?\d+)|(\d+)\s*([hm]?))?$'))
-async def cmd_timer(event):
-    chat_id = event.chat_id
-    off = event.pattern_match.group(1)
-    off_id = event.pattern_match.group(2)
-    arg = event.pattern_match.group(3)
-    unit = event.pattern_match.group(4)
-
-    if off == 'off':
-        target_chat = int(off_id)
-        TIMER_SECONDS.pop(target_chat, None)
-        LAST_OPPONENT_MSG.pop(target_chat, None)
-        HOUR_NOTIFIED.pop(target_chat, None)
-        await event.edit(f"Таймер молчания выключен в чате {target_chat}.")
-        return
-
-    if not arg:
-        current = TIMER_SECONDS.get(chat_id, 3600)
-        await event.edit(f"Текущий таймер молчания: {current} сек.")
-        return
-
-    value = int(arg)
-    if unit == 'h':
-        seconds = value * 3600
-    elif unit == 'm':
-        seconds = value * 60
-    else:
-        seconds = value
-
-    if seconds <= 0:
-        TIMER_SECONDS.pop(chat_id, None)
-        LAST_OPPONENT_MSG.pop(chat_id, None)
-        HOUR_NOTIFIED.pop(chat_id, None)
-        await event.edit("Таймер молчания сброшен на дефолт (3600 сек).")
-    else:
-        TIMER_SECONDS[chat_id] = seconds
-        await event.edit(f"Таймер молчания установлен: {seconds} сек.")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r(?:\s+(off)\s+(-?\d+)|(?:\s+(-?\d+)))?$'))
-async def cmd_r(event):
-    off = event.pattern_match.group(1)
-    off_id = event.pattern_match.group(2)
-    on_id = event.pattern_match.group(3)
-
-    if off == 'off' and off_id:
-        chat_id = int(off_id)
-        REPLY_CHATS.discard(chat_id)
-        await event.edit(f"Авто-ответы выключены в чате {chat_id}")
-    elif on_id:
-        chat_id = int(on_id)
-        REPLY_CHATS.add(chat_id)
-        await event.edit(f"Авто-ответы включены в чате {chat_id}")
-    else:
-        await event.edit("Используй: .r <id> или .r off <id>")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+list$'))
-async def cmd_reply_list(event):
-    if not REPLY_MAP:
-        await event.edit("Список авто-ответов пуст.")
-        return
-    lines = []
-    for i, (word, answer) in enumerate(REPLY_MAP.items(), 1):
-        lines.append(f"{i}. «{word}» → «{answer}»")
-    text = "Авто-ответы:\n" + "\n".join(lines)
-    await event.edit(text)
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+add\s+(.+?)\s*-\s*(.+)$'))
-async def cmd_reply_add(event):
-    word = event.pattern_match.group(1).strip().lower()
-    answer = event.pattern_match.group(2).strip()
-    REPLY_MAP[word] = answer
-    await event.edit(f"Добавлено: «{word}» → «{answer}»")
-
-@client.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+del\s+(\d+)$'))
-async def cmd_reply_del(event):
-    idx = int(event.pattern_match.group(1)) - 1
-    keys = list(REPLY_MAP.keys())
-    if 0 <= idx < len(keys):
-        word = keys[idx]
-        del REPLY_MAP[word]
-        await event.edit(f"Удалено: «{word}»")
-    else:
-        await event.edit(f"Нет записи с номером {idx + 1}. Смотри .r list")
-
-@client.on(events.NewMessage(incoming=True))
-async def auto_reply(event):
-    if event.chat_id not in REPLY_CHATS:
-        return
-    if not event.text:
-        return
-    text = event.text.strip().lower()
-    for key, reply in REPLY_MAP.items():
-        if text == key:
+    async def make_target(self, raw):
+        if raw.startswith('@'):
+            uname = raw[1:]
             try:
-                await event.reply(reply)
-            except Exception as e:
-                print(f"Авто-ответ ошибка: {e}")
-            return
-
-@client.on(events.NewMessage(incoming=True))
-async def track_opponent(event):
-    chat_id = event.chat_id
-    if chat_id not in ACTIVE_CHATS:
-        return
-    if not event.text and not event.media:
-        return
-    sender = await event.get_sender()
-    if not sender:
-        return
-
-    targets = ACTIVE_CHATS[chat_id].get("targets", [])
-    is_target = False
-    for uid, name, is_id, uname in targets:
-        if uid and sender.id == uid:
-            is_target = True
-            break
-        if uname and getattr(sender, 'username', None) and sender.username.lower() == uname.lower():
-            is_target = True
-            break
-    if not is_target:
-        return
-
-    name = sender.first_name or sender.username or str(sender.id)
-    if getattr(sender, 'username', None):
-        user_link = f"@{sender.username}"
-    else:
-        user_link = f'<a href="tg://openmessage?user_id={sender.id}">{escape_html(name)}</a>'
-    try:
-        chat_id_str = str(chat_id)
-        if event.chat and getattr(event.chat, 'username', None):
-            msg_link = f"https://t.me/{event.chat.username}/{event.id}"
-        elif chat_id_str.startswith('-100'):
-            msg_link = f"https://t.me/c/{chat_id_str[4:]}/{event.id}"
-        else:
-            msg_link = ""
-    except Exception:
-        msg_link = ""
-    now = datetime.datetime.now()
-    LAST_OPPONENT_MSG[chat_id] = {
-        "time": now,
-        "link": msg_link,
-        "user": user_link,
-        "msg_id": event.id,
-        "target_id": sender.id,
-    }
-    HOUR_NOTIFIED[chat_id] = False
-
-async def chat_worker(chat_id):
-    """Отдельный воркер на один чат. Работает независимо от других."""
-    while True:
+                user = await self.client.get_entity(raw)
+                name = user.first_name or user.username or uname
+                return user.id, escape_html(name), False, user.username or uname
+            except Exception:
+                return None, escape_html(uname), False, uname
         try:
-            data = ACTIVE_CHATS.get(chat_id)
-            if not data:
-                print(f"[Чат {chat_id}] Воркер остановлен")
+            uid = int(raw)
+            user = await self.client.get_entity(uid)
+            name = user.first_name or user.username or str(uid)
+            return uid, escape_html(name), True, None
+        except Exception:
+            uid = int(raw)
+            return uid, str(uid), True, None
+
+    async def parse_st_args(self, raw):
+        targets = []
+        timer_val = None
+        if raw:
+            for p in raw.split():
+                if p.startswith('@'):
+                    targets.append(await self.make_target(p))
+                elif p.lstrip('-').isdigit():
+                    if p.startswith('-') or len(p) > 6:
+                        targets.append(await self.make_target(p))
+                    else:
+                        timer_val = int(p)
+        return targets, timer_val
+
+    def format_targets(self, targets):
+        return ", ".join(name for _, name, _, _ in targets)
+
+    def build_full_text(self, left, right, targets):
+        mentions = []
+        for uid, name, is_id, uname in targets:
+            if is_id and uid:
+                mentions.append(name)
+            elif uname:
+                mentions.append(f"@{uname}")
+            else:
+                mentions.append(name)
+        body = build_message(inject_text(left, self.inject_enabled), inject_text(right, self.inject_enabled), mentions)
+        if len(targets) == 1 and targets[0][2] and targets[0][0]:
+            uid = targets[0][0]
+            return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
+        return body
+
+    def build_suffix_only(self, targets):
+        right_clean = inject_text(self.next_suffix() or "", self.inject_enabled)
+        mentions = []
+        for uid, name, is_id, uname in targets:
+            if is_id and uid:
+                mentions.append(name)
+            elif uname:
+                mentions.append(f"@{uname}")
+            else:
+                mentions.append(name)
+        body = f"{right_clean} {' '.join(mentions)}".strip()
+        if len(targets) == 1 and targets[0][2] and targets[0][0]:
+            uid = targets[0][0]
+            return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
+        return body
+
+    def build_jm_text(self, phrases, targets):
+        if not phrases:
+            return None
+        phrase = random.choice(phrases)
+        if len(targets) == 1:
+            uid, name, is_id, uname = targets[0]
+            if uid:
+                return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
+            return escape_html(phrase)
+        mentions = []
+        for uid, name, is_id, uname in targets:
+            if uid:
+                mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
+        return f"{escape_html(phrase)} {' '.join(mentions)}".strip()
+
+    async def send_help(self, event, text, prefix='help'):
+        media = help_media(prefix)
+        if media and len(text) <= 1024:
+            await self.client.send_file(event.chat_id, media, caption=text, parse_mode='html')
+            await event.delete()
+        elif media:
+            await self.client.send_file(event.chat_id, media)
+            await self.client.send_message(event.chat_id, text, parse_mode='html')
+            await event.delete()
+        else:
+            await event.edit(text, parse_mode='html')
+
+    # ---------- обработчики ----------
+    def _register_handlers(self):
+        c = self.client
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.help$'))
+        async def cmd_help(event):
+            await self.send_help(event, HELP_MAIN, 'help')
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.st\s+help$'))
+        async def cmd_st_help(event):
+            await self.send_help(event, HELP_ST, 'sthelp')
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+help$'))
+        async def cmd_r_help(event):
+            await self.send_help(event, HELP_R, 'rhelp')
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.t\s+help$'))
+        async def cmd_t_help(event):
+            await self.send_help(event, HELP_T, 'thelp')
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.i\s+help$'))
+        async def cmd_i_help(event):
+            await self.send_help(event, HELP_I, 'ihelp')
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.st(?:\s+(.*))?$'))
+        async def cmd_start(event):
+            raw = event.pattern_match.group(1)
+            if raw and raw.strip() == 'help':
                 return
-
-            targets = data["targets"]
-            delay = data["delay"]
-            mode = data.get("mode", "prefix_suffix")
-            use_reply = data.get("reply", False)
-            message_id = data.get("message_id")
-
-            last = LAST_OPPONENT_MSG.get(chat_id)
-            if last and not HOUR_NOTIFIED.get(chat_id, False):
-                target_ids = {uid for uid, _, _, _ in targets if uid}
-                if last.get("target_id") in target_ids:
-                    elapsed = (datetime.datetime.now() - last["time"]).total_seconds()
-                    threshold = TIMER_SECONDS.get(chat_id, 3600)
-                    if elapsed >= threshold:
-                        time_str = last["time"].strftime("%Y-%m-%d %H:%M:%S")
-                        link = last.get("link", "")
-                        link_part = f' | <a href="{link}">ссылка</a>' if link else ""
-                        if threshold == 3600:
-                            title = "Панхрония бот — час молчания"
-                        elif threshold == 60:
-                            title = "Панхрония бот — минута молчания"
-                        else:
-                            title = f"Панхрония бот — молчание {threshold} сек."
-                        text_silence = (
-                            f"{title}\n"
-                            f"Цель - {last['user']}\n"
-                            f"Последнее сообщение - {time_str}{link_part}"
-                        )
-                        media = timer_media()
-                        try:
-                            if media:
-                                sent = await client.send_file(chat_id, media, caption=text_silence, parse_mode='html')
-                            else:
-                                sent = await client.send_message(chat_id, text_silence, parse_mode='html')
-                            print(f"[Чат {chat_id}] Отправлено уведомление о молчании")
-                            if PIN_TIMER:
-                                try:
-                                    await client.pin_message(chat_id, sent.id, notify=False)
-                                    print(f"[Чат {chat_id}] Уведомление закреплено")
-                                except errors.ChatAdminRequiredError:
-                                    print(f"[Чат {chat_id}] Нет прав на закрепление (не админ)")
-                                except Exception as e:
-                                    print(f"[Чат {chat_id}] Ошибка закрепления: {e}")
-                        except Exception as e:
-                            print(f"[Чат {chat_id}] Ошибка уведомления: {e}")
-                        HOUR_NOTIFIED[chat_id] = True
-
-            right = next_suffix()
-            if right is None:
-                print("Ожидание: нет фраз в suffix.txt")
-                await asyncio.sleep(5)
-                continue
-
-            if mode == "japan_mode":
-                phrases = load_jm_phrases()
-                text = build_jm_text(phrases, targets)
-                if text is None:
-                    print("Ожидание: нет фраз в japanMode.txt")
-                    await asyncio.sleep(5)
-                    continue
-            elif mode == "suffix_only":
-                text = build_suffix_only(targets)
+            chat_id = event.chat_id
+            targets, timer_val = await self.parse_st_args(raw)
+            if not targets:
+                await event.edit("Укажи цели: .st @user1 или .st @user1 45")
+                return
+            reply_msg = await event.get_reply_message()
+            message_id = reply_msg.id if reply_msg else None
+            use_reply = reply_msg is not None
+            self.active_chats[chat_id] = {
+                "targets": targets, "mode": "prefix_suffix",
+                "reply": use_reply, "message_id": message_id, "delay": timer_val,
+            }
+            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+            reply_str = "с реплаем" if use_reply else "без реплая"
+            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
+            media = st_media()
+            if media:
+                kwargs = {'caption': status_text, 'parse_mode': 'html'}
+                if use_reply and message_id:
+                    kwargs['reply_to'] = message_id
+                await self.client.send_file(chat_id, media, **kwargs)
+                await event.delete()
             else:
-                left = next_prefix(len(targets))
-                if left is None:
-                    print("Ожидание: нет фраз в prefix.txt")
-                    await asyncio.sleep(5)
-                    continue
-                text = build_full_text(left, right, targets)
+                await event.edit(status_text)
 
-            photo = data.get("photo")
-            try:
-                if photo is not None:
-                    with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
-                        tmp_path = tmp.name
-                    try:
-                        await client.download_media(photo, file=tmp_path)
-                        await client.send_file(
-                            chat_id, tmp_path, caption=text, parse_mode='html',
-                            force_document=False,
-                            reply_to=message_id if (use_reply and message_id) else None
-                        )
-                    finally:
-                        try:
-                            os.remove(tmp_path)
-                        except Exception:
-                            pass
-                elif use_reply and message_id:
-                    await client.send_message(chat_id, text, reply_to=message_id, parse_mode='html')
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.stl(?:\s+(.*))?$'))
+        async def cmd_start_l(event):
+            raw = event.pattern_match.group(1)
+            chat_id = event.chat_id
+            targets, timer_val = await self.parse_st_args(raw)
+            if not targets:
+                await event.edit("Укажи цели: .stl @user1 или .stl @user1 45")
+                return
+            reply_msg = await event.get_reply_message()
+            message_id = reply_msg.id if reply_msg else None
+            use_reply = reply_msg is not None
+            self.active_chats[chat_id] = {
+                "targets": targets, "mode": "suffix_only",
+                "reply": use_reply, "message_id": message_id, "delay": timer_val,
+            }
+            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+            reply_str = "с реплаем" if use_reply else "без реплая"
+            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
+            media = st_media()
+            if media:
+                kwargs = {'caption': status_text, 'parse_mode': 'html'}
+                if use_reply and message_id:
+                    kwargs['reply_to'] = message_id
+                await self.client.send_file(chat_id, media, **kwargs)
+                await event.delete()
+            else:
+                await event.edit(status_text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.stph(?:\s+(.*))?$'))
+        async def cmd_start_ph(event):
+            if not event.photo:
+                await event.edit("Отправь ФОТО с подписью .stph @user (команда должна быть в подписи к фото).")
+                return
+            raw = event.pattern_match.group(1)
+            chat_id = event.chat_id
+            targets, timer_val = await self.parse_st_args(raw)
+            if not targets:
+                await event.edit("Укажи цель: .stph @user1 [n]")
+                return
+            reply_msg = await event.get_reply_message()
+            message_id = reply_msg.id if reply_msg else None
+            use_reply = reply_msg is not None
+            self.active_chats[chat_id] = {
+                "targets": targets, "mode": "prefix_suffix",
+                "reply": use_reply, "message_id": message_id, "delay": timer_val,
+                "photo": event.photo,
+            }
+            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+            reply_str = "с реплаем" if use_reply else "без реплая"
+            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
+            await event.edit(status_text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.stphl(?:\s+(.*))?$'))
+        async def cmd_start_phl(event):
+            if not event.photo:
+                await event.edit("Отправь ФОТО с подписью .stphl @user (команда должна быть в подписи к фото).")
+                return
+            raw = event.pattern_match.group(1)
+            chat_id = event.chat_id
+            targets, timer_val = await self.parse_st_args(raw)
+            if not targets:
+                await event.edit("Укажи цель: .stphl @user1 [n]")
+                return
+            reply_msg = await event.get_reply_message()
+            message_id = reply_msg.id if reply_msg else None
+            use_reply = reply_msg is not None
+            self.active_chats[chat_id] = {
+                "targets": targets, "mode": "suffix_only",
+                "reply": use_reply, "message_id": message_id, "delay": timer_val,
+                "photo": event.photo,
+            }
+            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+            reply_str = "с реплаем" if use_reply else "без реплая"
+            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
+            await event.edit(status_text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.jm(?:\s+(.*))?$'))
+        async def cmd_jm(event):
+            raw = event.pattern_match.group(1)
+            chat_id = event.chat_id
+            targets, timer_val = await self.parse_st_args(raw)
+            if not targets:
+                await event.edit("Укажи цель: .jm @user1 [n] или .jm 123456 [n]")
+                return
+            reply_msg = await event.get_reply_message()
+            message_id = reply_msg.id if reply_msg else None
+            use_reply = reply_msg is not None
+            self.active_chats[chat_id] = {
+                "targets": targets, "mode": "japan_mode",
+                "reply": use_reply, "message_id": message_id, "delay": timer_val,
+            }
+            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
+            reply_str = "с реплаем" if use_reply else "без реплая"
+            status_text = f"Панхрония бот — Japan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
+            await event.edit(status_text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.sp(?:\s+(-?\d+))?$'))
+        async def cmd_stop(event):
+            arg = event.pattern_match.group(1)
+            chat_id = int(arg) if arg else event.chat_id
+            if chat_id in self.active_chats:
+                del self.active_chats[chat_id]
+                self.last_opponent_msg.pop(chat_id, None)
+                self.hour_notified.pop(chat_id, None)
+                if arg:
+                    await event.edit(f"Цикл отправки остановлен в чате {chat_id}.")
                 else:
-                    await client.send_message(chat_id, text, parse_mode='html')
-                print(f"[Чат {chat_id}] Отправлено: {text[:50]}...")
-            except errors.FloodWaitError as e:
-                print(f"[Чат {chat_id}] FloodWait: ждём {e.seconds} сек.")
-                await asyncio.sleep(e.seconds + 5)
-                continue
-            except Exception as e:
-                print(f"[Чат {chat_id}] Ошибка отправки: {e}")
-
-            if delay:
-                await asyncio.sleep(delay)
+                    await event.edit("Цикл отправки остановлен в этом чате.")
             else:
-                await asyncio.sleep(random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX))
-        except asyncio.CancelledError:
-            return
-        except Exception as e:
-            print(f"[Чат {chat_id}] Ошибка воркера: {e}")
-            await asyncio.sleep(5)
+                if arg:
+                    await event.edit(f"В чате {chat_id} цикл не запущен.")
+                else:
+                    await event.edit("В этом чате цикл не запущен.")
 
-async def main():
-    print("Подключение к Telegram...")
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
+        async def cmd_status(event):
+            if not self.active_chats:
+                text = "Панхрония бот — статус: нет активных чатов."
+            else:
+                text = "Панхрония бот — статус\nАктивные чаты:\n"
+                for cid, data in self.active_chats.items():
+                    delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
+                    targets_str = self.format_targets(data['targets'])
+                    mode = data.get("mode")
+                    if mode == "japan_mode":
+                        mode_str = "jm"
+                    elif mode == "suffix_only":
+                        mode_str = "suffix"
+                    else:
+                        mode_str = "prefix+suffix"
+                    reply_str = "реплай" if data.get("reply") else "без реплая"
+                    text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
+            media = None
+            if os.path.exists('ss.gif'):
+                media = 'ss.gif'
+            elif os.path.exists('ss.mp4'):
+                media = 'ss.mp4'
+            if media:
+                await self.client.send_file(event.chat_id, media, caption=text)
+                await event.delete()
+            else:
+                await event.edit(text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
+        async def cmd_get_id(event):
+            reply_msg = await event.get_reply_message()
+            if not reply_msg:
+                await event.edit(f"ID этого чата: {event.chat_id}")
+                return
+            sender = await reply_msg.get_sender()
+            if not sender:
+                await event.edit("Не удалось получить данные отправителя.")
+                return
+            user_id = sender.id
+            username = f"@{sender.username}" if sender.username else "нет юзернейма"
+            first_name = sender.first_name or "Без имени"
+            text = (
+                f"Данные пользователя:\n"
+                f"Имя: {escape_html(first_name)}\n"
+                f"Юзернейм: {username}\n"
+                f"ID: {user_id}\n"
+                f"ID чата: {event.chat_id}"
+            )
+            await event.edit(text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.zs$'))
+        async def cmd_zs(event):
+            self.inject_enabled = not self.inject_enabled
+            state = "включена" if self.inject_enabled else "выключена"
+            await event.edit(f"Замена букв (загло): {state}")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.tz$'))
+        async def cmd_tz(event):
+            self.pin_timer = not self.pin_timer
+            state = "включено" if self.pin_timer else "выключено"
+            await event.edit(f"Закрепление таймера: {state}")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(off)\s+(-?\d+)|(\d+)\s*([hm]?))?$'))
+        async def cmd_timer(event):
+            chat_id = event.chat_id
+            off = event.pattern_match.group(1)
+            off_id = event.pattern_match.group(2)
+            arg = event.pattern_match.group(3)
+            unit = event.pattern_match.group(4)
+            if off == 'off':
+                target_chat = int(off_id)
+                self.timer_seconds.pop(target_chat, None)
+                self.last_opponent_msg.pop(target_chat, None)
+                self.hour_notified.pop(target_chat, None)
+                await event.edit(f"Таймер молчания выключен в чате {target_chat}.")
+                return
+            if not arg:
+                current = self.timer_seconds.get(chat_id, 3600)
+                await event.edit(f"Текущий таймер молчания: {current} сек.")
+                return
+            value = int(arg)
+            if unit == 'h':
+                seconds = value * 3600
+            elif unit == 'm':
+                seconds = value * 60
+            else:
+                seconds = value
+            if seconds <= 0:
+                self.timer_seconds.pop(chat_id, None)
+                self.last_opponent_msg.pop(chat_id, None)
+                self.hour_notified.pop(chat_id, None)
+                await event.edit("Таймер молчания сброшен на дефолт (3600 сек).")
+            else:
+                self.timer_seconds[chat_id] = seconds
+                await event.edit(f"Таймер молчания установлен: {seconds} сек.")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r(?:\s+(off)\s+(-?\d+)|(?:\s+(-?\d+)))?$'))
+        async def cmd_r(event):
+            off = event.pattern_match.group(1)
+            off_id = event.pattern_match.group(2)
+            on_id = event.pattern_match.group(3)
+            if off == 'off' and off_id:
+                chat_id = int(off_id)
+                self.reply_chats.discard(chat_id)
+                await event.edit(f"Авто-ответы выключены в чате {chat_id}")
+            elif on_id:
+                chat_id = int(on_id)
+                self.reply_chats.add(chat_id)
+                await event.edit(f"Авто-ответы включены в чате {chat_id}")
+            else:
+                await event.edit("Используй: .r <id> или .r off <id>")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+list$'))
+        async def cmd_reply_list(event):
+            if not self.reply_map:
+                await event.edit("Список авто-ответов пуст.")
+                return
+            lines = []
+            for i, (word, answer) in enumerate(self.reply_map.items(), 1):
+                lines.append(f"{i}. «{word}» → «{answer}»")
+            text = "Авто-ответы:\n" + "\n".join(lines)
+            await event.edit(text)
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+add\s+(.+?)\s*-\s*(.+)$'))
+        async def cmd_reply_add(event):
+            word = event.pattern_match.group(1).strip().lower()
+            answer = event.pattern_match.group(2).strip()
+            self.reply_map[word] = answer
+            await event.edit(f"Добавлено: «{word}» → «{answer}»")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+del\s+(\d+)$'))
+        async def cmd_reply_del(event):
+            idx = int(event.pattern_match.group(1)) - 1
+            keys = list(self.reply_map.keys())
+            if 0 <= idx < len(keys):
+                word = keys[idx]
+                del self.reply_map[word]
+                await event.edit(f"Удалено: «{word}»")
+            else:
+                await event.edit(f"Нет записи с номером {idx + 1}. Смотри .r list")
+
+        @c.on(events.NewMessage(incoming=True))
+        async def auto_reply(event):
+            if event.chat_id not in self.reply_chats:
+                return
+            if not event.text:
+                return
+            text = event.text.strip().lower()
+            for key, reply in self.reply_map.items():
+                if text == key:
+                    try:
+                        await event.reply(reply)
+                    except Exception as e:
+                        self.log(f"Авто-ответ ошибка: {e}")
+                    return
+
+        @c.on(events.NewMessage(incoming=True))
+        async def track_opponent(event):
+            chat_id = event.chat_id
+            if chat_id not in self.active_chats:
+                return
+            if not event.text and not event.media:
+                return
+            sender = await event.get_sender()
+            if not sender:
+                return
+            targets = self.active_chats[chat_id].get("targets", [])
+            is_target = False
+            for uid, name, is_id, uname in targets:
+                if uid and sender.id == uid:
+                    is_target = True
+                    break
+                if uname and getattr(sender, 'username', None) and sender.username.lower() == uname.lower():
+                    is_target = True
+                    break
+            if not is_target:
+                return
+            name = sender.first_name or sender.username or str(sender.id)
+            if getattr(sender, 'username', None):
+                user_link = f"@{sender.username}"
+            else:
+                user_link = f'<a href="tg://openmessage?user_id={sender.id}">{escape_html(name)}</a>'
+            try:
+                chat_id_str = str(chat_id)
+                if event.chat and getattr(event.chat, 'username', None):
+                    msg_link = f"https://t.me/{event.chat.username}/{event.id}"
+                elif chat_id_str.startswith('-100'):
+                    msg_link = f"https://t.me/c/{chat_id_str[4:]}/{event.id}"
+                else:
+                    msg_link = ""
+            except Exception:
+                msg_link = ""
+            now = datetime.datetime.now()
+            self.last_opponent_msg[chat_id] = {
+                "time": now,
+                "link": msg_link,
+                "user": user_link,
+                "msg_id": event.id,
+                "target_id": sender.id,
+            }
+            self.hour_notified[chat_id] = False
+
+    # ---------- воркер ----------
+    async def chat_worker(self, chat_id):
+        while True:
+            try:
+                data = self.active_chats.get(chat_id)
+                if not data:
+                    self.log(f"Воркер чата {chat_id} остановлен")
+                    return
+
+                targets = data["targets"]
+                delay = data["delay"]
+                mode = data.get("mode", "prefix_suffix")
+                use_reply = data.get("reply", False)
+                message_id = data.get("message_id")
+
+                last = self.last_opponent_msg.get(chat_id)
+                if last and not self.hour_notified.get(chat_id, False):
+                    target_ids = {uid for uid, _, _, _ in targets if uid}
+                    if last.get("target_id") in target_ids:
+                        elapsed = (datetime.datetime.now() - last["time"]).total_seconds()
+                        threshold = self.timer_seconds.get(chat_id, 3600)
+                        if elapsed >= threshold:
+                            time_str = last["time"].strftime("%Y-%m-%d %H:%M:%S")
+                            link = last.get("link", "")
+                            link_part = f' | <a href="{link}">ссылка</a>' if link else ""
+                            if threshold == 3600:
+                                title = "Панхрония бот — час молчания"
+                            elif threshold == 60:
+                                title = "Панхрония бот — минута молчания"
+                            else:
+                                title = f"Панхрония бот — молчание {threshold} сек."
+                            text_silence = (
+                                f"{title}\n"
+                                f"Цель - {last['user']}\n"
+                                f"Последнее сообщение - {time_str}{link_part}"
+                            )
+                            media = timer_media()
+                            try:
+                                if media:
+                                    sent = await self.client.send_file(chat_id, media, caption=text_silence, parse_mode='html')
+                                else:
+                                    sent = await self.client.send_message(chat_id, text_silence, parse_mode='html')
+                                self.log(f"Чат {chat_id}: уведомление о молчании")
+                                if self.pin_timer:
+                                    try:
+                                        await self.client.pin_message(chat_id, sent.id, notify=False)
+                                    except errors.ChatAdminRequiredError:
+                                        self.log(f"Чат {chat_id}: нет прав на закрепление")
+                                    except Exception as e:
+                                        self.log(f"Чат {chat_id}: ошибка закрепления {e}")
+                            except Exception as e:
+                                self.log(f"Чат {chat_id}: ошибка уведомления {e}")
+                            self.hour_notified[chat_id] = True
+
+                right = self.next_suffix()
+                if right is None:
+                    self.log("Ожидание: нет фраз в suffix.txt")
+                    await asyncio.sleep(5)
+                    continue
+
+                if mode == "japan_mode":
+                    phrases = load_jm_phrases()
+                    text = self.build_jm_text(phrases, targets)
+                    if text is None:
+                        self.log("Ожидание: нет фраз в japanMode.txt")
+                        await asyncio.sleep(5)
+                        continue
+                elif mode == "suffix_only":
+                    text = self.build_suffix_only(targets)
+                else:
+                    left = next_prefix(len(targets))
+                    if left is None:
+                        self.log("Ожидание: нет фраз в prefix.txt")
+                        await asyncio.sleep(5)
+                        continue
+                    text = self.build_full_text(left, right, targets)
+
+                photo = data.get("photo")
+                try:
+                    if photo is not None:
+                        with tempfile.NamedTemporaryFile(suffix='.jpg', delete=False) as tmp:
+                            tmp_path = tmp.name
+                        try:
+                            await self.client.download_media(photo, file=tmp_path)
+                            await self.client.send_file(
+                                chat_id, tmp_path, caption=text, parse_mode='html',
+                                force_document=False,
+                                reply_to=message_id if (use_reply and message_id) else None
+                            )
+                        finally:
+                            try:
+                                os.remove(tmp_path)
+                            except Exception:
+                                pass
+                    elif use_reply and message_id:
+                        await self.client.send_message(chat_id, text, reply_to=message_id, parse_mode='html')
+                    else:
+                        await self.client.send_message(chat_id, text, parse_mode='html')
+                    self.log(f"Чат {chat_id}: отправлено {text[:50]}...")
+                except errors.FloodWaitError as e:
+                    self.log(f"Чат {chat_id}: FloodWait {e.seconds} сек.")
+                    await asyncio.sleep(e.seconds + 5)
+                    continue
+                except Exception as e:
+                    self.log(f"Чат {chat_id}: ошибка отправки {e}")
+
+                if delay:
+                    await asyncio.sleep(delay)
+                else:
+                    await asyncio.sleep(random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX))
+            except asyncio.CancelledError:
+                return
+            except Exception as e:
+                self.log(f"Чат {chat_id}: ошибка воркера {e}")
+                await asyncio.sleep(5)
+
+    async def manager_loop(self):
+        while True:
+            try:
+                for chat_id in list(self.active_chats.keys()):
+                    if chat_id not in self.worker_tasks or self.worker_tasks[chat_id].done():
+                        self.worker_tasks[chat_id] = asyncio.create_task(self.chat_worker(chat_id))
+                for chat_id in list(self.worker_tasks.keys()):
+                    if chat_id not in self.active_chats:
+                        self.worker_tasks[chat_id].cancel()
+                        del self.worker_tasks[chat_id]
+                await asyncio.sleep(1)
+            except Exception as e:
+                self.log(f"Ошибка менеджера задач: {e}")
+                await asyncio.sleep(5)
+
+
+async def run_account(acc):
+    name = acc["name"]
+    client = TelegramClient(acc["session"], acc["api_id"], acc["api_hash"])
+    client.parse_mode = 'html'
+
+    print(f"[{name}] Подключение...")
     await client.connect()
     if await client.is_user_authorized():
-        print("Сессия найдена. Вход выполнен.")
+        print(f"[{name}] Сессия найдена.")
     else:
+        print(f"[{name}] Требуется авторизация (QR в логах).")
         max_refreshes = 5
         for attempt in range(max_refreshes):
-            print("Запрашиваю QR-код...")
             qr = await client.qr_login()
             qr_obj = qrcode.QRCode(border=1)
             qr_obj.add_data(qr.url)
@@ -870,47 +913,34 @@ async def main():
             f = io.StringIO()
             qr_obj.print_ascii(out=f, invert=True)
             print(f.getvalue())
-            print(f"\nИЛИ ОТКРОЙ ССЫЛКУ НА ТЕЛЕФОНЕ:\n{qr.url}")
-            print("\nTelegram -> Настройки -> Устройства -> Подключить устройство")
-            print("Ожидание сканирования...")
+            print(f"[{name}] Ссылка: {qr.url}")
             try:
                 await qr.wait(timeout=120)
-                print("Вход выполнен успешно!")
+                print(f"[{name}] Вход выполнен.")
                 break
             except asyncio.TimeoutError:
-                print(f"QR истек (попытка {attempt+1}/{max_refreshes}). Генерирую новый...")
+                print(f"[{name}] QR истек, новый...")
                 continue
             except errors.SessionPasswordNeededError:
-                print("Требуется пароль 2FA. Введи его в консоли.")
-                await client.sign_in(password=input("Password: "))
-                print("Вход выполнен успешно!")
+                await client.sign_in(password=input(f"[{name}] Пароль 2FA: "))
+                print(f"[{name}] Вход выполнен.")
                 break
         else:
-            print("Не удалось войти. Перезапустите бота.")
+            print(f"[{name}] Не удалось войти.")
             return
 
-    print("Панхрония бот запущен. Напиши .help в любой чат.")
-    worker_tasks = {}
+    bot = BotInstance(name, client)
+    await bot.manager_loop()
 
-    while True:
-        try:
-            for chat_id in list(ACTIVE_CHATS.keys()):
-                if chat_id not in worker_tasks or worker_tasks[chat_id].done():
-                    worker_tasks[chat_id] = asyncio.create_task(chat_worker(chat_id))
-            for chat_id in list(worker_tasks.keys()):
-                if chat_id not in ACTIVE_CHATS:
-                    worker_tasks[chat_id].cancel()
-                    del worker_tasks[chat_id]
-            await asyncio.sleep(1)
-        except Exception as e:
-            print(f"Ошибка менеджера задач: {e}")
-            await asyncio.sleep(5)
+
+async def main():
+    tasks = [asyncio.create_task(run_account(acc)) for acc in ACCOUNTS]
+    await asyncio.gather(*tasks)
 
 if __name__ == '__main__':
     while True:
         try:
-            client.loop.run_until_complete(main())
-            client.run_until_disconnected()
+            asyncio.run(main())
         except Exception as e:
             print(f"Критическая ошибка: {e}. Перезапуск через 60 сек.")
             import time
