@@ -1,3 +1,4 @@
+
 import asyncio
 import random
 import os
@@ -8,35 +9,15 @@ import datetime
 from telethon import TelegramClient, events, errors
 from telethon.sessions import StringSession
 
-# --- API-ключи для 4 аккаунтов (можно один на всех) ---
 DEFAULT_API_ID = int(os.environ.get("TG_API_ID", 123456))
 DEFAULT_API_HASH = os.environ.get("TG_API_HASH", "your_api_hash")
 
 ACCOUNTS = [
-    {
-        "name": "acc1",
-        "session": "my_session",
-        "api_id": int(os.environ.get("TG_API_ID_1", DEFAULT_API_ID)),
-        "api_hash": os.environ.get("TG_API_HASH_1", DEFAULT_API_HASH),
-    },
-    {
-        "name": "acc2",
-        "session": "my_session2",
-        "api_id": int(os.environ.get("TG_API_ID_2", DEFAULT_API_ID)),
-        "api_hash": os.environ.get("TG_API_HASH_2", DEFAULT_API_HASH),
-    },
-    {
-        "name": "acc3",
-        "session": "my_session3",
-        "api_id": int(os.environ.get("TG_API_ID_3", DEFAULT_API_ID)),
-        "api_hash": os.environ.get("TG_API_HASH_3", DEFAULT_API_HASH),
-    },
-    {
-        "name": "acc4",
-        "session": "my_session4",
-        "api_id": int(os.environ.get("TG_API_ID_4", DEFAULT_API_ID)),
-        "api_hash": os.environ.get("TG_API_HASH_4", DEFAULT_API_HASH),
-    },
+    {"name": "acc1", "session": "my_session",  "api_id": int(os.environ.get("TG_API_ID_1", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_1", DEFAULT_API_HASH)},
+    {"name": "acc2", "session": "my_session2", "api_id": int(os.environ.get("TG_API_ID_2", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_2", DEFAULT_API_HASH)},
+    {"name": "acc3", "session": "my_session3", "api_id": int(os.environ.get("TG_API_ID_3", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_3", DEFAULT_API_HASH)},
+    {"name": "acc4", "session": "my_session4", "api_id": int(os.environ.get("TG_API_ID_4", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_4", DEFAULT_API_HASH)},
+    {"name": "acc5", "session": "my_session5", "api_id": int(os.environ.get("TG_API_ID_5", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_5", DEFAULT_API_HASH)},
 ]
 
 DEFAULT_DELAY_MIN = 5
@@ -282,7 +263,6 @@ class BotInstance:
     def log(self, msg):
         print(f"[{self.name}] {msg}")
 
-    # ---------- утилиты ----------
     def next_suffix(self):
         if not self.suffix_queue:
             items = load_suffixes()
@@ -352,7 +332,7 @@ class BotInstance:
                 mentions.append(f"@{uname}")
             else:
                 mentions.append(name)
-        body = f"{right_clean} {' '.join(mentions)}".strip()
+        body = f"{' '.join(mentions)} {right_clean}".strip()
         if len(targets) == 1 and targets[0][2] and targets[0][0]:
             uid = targets[0][0]
             return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
@@ -364,14 +344,19 @@ class BotInstance:
         phrase = random.choice(phrases)
         if len(targets) == 1:
             uid, name, is_id, uname = targets[0]
-            if uid:
-                return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
+            if is_id and uid:
+                body = f"{name} {escape_html(phrase)}"
+                return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
+            elif uname:
+                return f"@{uname} {escape_html(phrase)}"
             return escape_html(phrase)
         mentions = []
         for uid, name, is_id, uname in targets:
-            if uid:
+            if is_id and uid:
                 mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
-        return f"{escape_html(phrase)} {' '.join(mentions)}".strip()
+            elif uname:
+                mentions.append(f"@{uname}")
+        return f"{' '.join(mentions)} {escape_html(phrase)}".strip()
 
     async def send_help(self, event, text, prefix='help'):
         media = help_media(prefix)
@@ -385,7 +370,6 @@ class BotInstance:
         else:
             await event.edit(text, parse_mode='html')
 
-    # ---------- обработчики ----------
     def _register_handlers(self):
         c = self.client
 
@@ -761,7 +745,6 @@ class BotInstance:
             }
             self.hour_notified[chat_id] = False
 
-    # ---------- воркер ----------
     async def chat_worker(self, chat_id):
         while True:
             try:
