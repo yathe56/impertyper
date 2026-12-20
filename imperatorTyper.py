@@ -1,13 +1,10 @@
-
 import asyncio
 import random
 import os
 import io
 import tempfile
-import qrcode
 import datetime
 from telethon import TelegramClient, events, errors
-from telethon.sessions import StringSession
 
 DEFAULT_API_ID = int(os.environ.get("TG_API_ID", 123456))
 DEFAULT_API_HASH = os.environ.get("TG_API_HASH", "your_api_hash")
@@ -17,7 +14,6 @@ ACCOUNTS = [
     {"name": "acc2", "session": "my_session2", "api_id": int(os.environ.get("TG_API_ID_2", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_2", DEFAULT_API_HASH)},
     {"name": "acc3", "session": "my_session3", "api_id": int(os.environ.get("TG_API_ID_3", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_3", DEFAULT_API_HASH)},
     {"name": "acc4", "session": "my_session4", "api_id": int(os.environ.get("TG_API_ID_4", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_4", DEFAULT_API_HASH)},
-    {"name": "acc5", "session": "my_session5", "api_id": int(os.environ.get("TG_API_ID_5", DEFAULT_API_ID)), "api_hash": os.environ.get("TG_API_HASH_5", DEFAULT_API_HASH)},
 ]
 
 DEFAULT_DELAY_MIN = 5
@@ -878,47 +874,37 @@ class BotInstance:
 
 async def run_account(acc):
     name = acc["name"]
+    session_path = acc["session"] + ".session"
+
+    if not os.path.exists(session_path):
+        print(f"[{name}] Файл сессии {session_path} не найден — аккаунт пропущен.")
+        return
+
     client = TelegramClient(acc["session"], acc["api_id"], acc["api_hash"])
     client.parse_mode = 'html'
 
-    print(f"[{name}] Подключение...")
-    await client.connect()
-    if await client.is_user_authorized():
-        print(f"[{name}] Сессия найдена.")
-    else:
-        print(f"[{name}] Требуется авторизация (QR в логах).")
-        max_refreshes = 5
-        for attempt in range(max_refreshes):
-            qr = await client.qr_login()
-            qr_obj = qrcode.QRCode(border=1)
-            qr_obj.add_data(qr.url)
-            qr_obj.make(fit=True)
-            f = io.StringIO()
-            qr_obj.print_ascii(out=f, invert=True)
-            print(f.getvalue())
-            print(f"[{name}] Ссылка: {qr.url}")
-            try:
-                await qr.wait(timeout=120)
-                print(f"[{name}] Вход выполнен.")
-                break
-            except asyncio.TimeoutError:
-                print(f"[{name}] QR истек, новый...")
-                continue
-            except errors.SessionPasswordNeededError:
-                await client.sign_in(password=input(f"[{name}] Пароль 2FA: "))
-                print(f"[{name}] Вход выполнен.")
-                break
+    try:
+        print(f"[{name}] Подключение...")
+        await client.connect()
+        if await client.is_user_authorized():
+            print(f"[{name}] Сессия найдена.")
         else:
-            print(f"[{name}] Не удалось войти.")
+            print(f"[{name}] Сессия не авторизована — аккаунт пропущен.")
+            await client.disconnect()
             return
+    except errors.ApiIdInvalidError:
+        print(f"[{name}] ОШИБКА: неверные api_id/api_hash — аккаунт пропущен.")
+        return
+    except Exception as e:
+        print(f"[{name}] ОШИБКА подключения: {e} — аккаунт пропущен.")
+        return
 
     bot = BotInstance(name, client)
     await bot.manager_loop()
 
 
 async def main():
-    tasks = [asyncio.create_task(run_account(acc)) for acc in ACCOUNTS]
-    await asyncio.gather(*tasks)
+    await asyncio.gather(*(run_account(acc) for acc in ACCOUNTS), return_exceptions=True)
 
 if __name__ == '__main__':
     while True:
