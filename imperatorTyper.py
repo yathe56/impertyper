@@ -1,3 +1,4 @@
+
 import asyncio
 import random
 import os
@@ -199,9 +200,11 @@ HELP_ST = """<b>Панхрония бот</b>
 <code>.st @user 2h</code> — задержка 2 часа
 <code>.st @user 100-200</code> — рандом 100-200 сек
 <code>.st @user 30s-2m</code> — рандом 30 сек – 2 мин
+<code>.st @user 7m p:текст</code> — свой prefix для этого цикла
 <code>.stl @user [n]</code> — только suffix (реплай)
 <code>.stl 123456 [n]</code> — только suffix (ID, весь текст кликабельный)
 <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
+<code>.stph @user 7m p:текст</code> — свой prefix (с фото)
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
 <code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
 <code>.sp</code> — стоп в этом чате
@@ -334,11 +337,20 @@ class BotInstance:
             uid = int(raw)
             return uid, str(uid), True, None
 
-    async def parse_st_args(self, raw):
+    async def parse_st_args(self, raw, allow_prefix=False):
         targets = []
         delay_val = None
+        custom_prefix = None
+
         if raw:
-            for p in raw.split():
+            p_idx = raw.find('p:') if allow_prefix else -1
+            if p_idx != -1:
+                custom_prefix = raw[p_idx + 2:].strip()
+                raw_before = raw[:p_idx].strip()
+            else:
+                raw_before = raw.strip()
+
+            for p in raw_before.split():
                 if p.startswith('@'):
                     targets.append(await self.make_target(p))
                     continue
@@ -349,21 +361,30 @@ class BotInstance:
                 if p.lstrip('-').isdigit():
                     if p.startswith('-') or len(p) > 6:
                         targets.append(await self.make_target(p))
-        return targets, delay_val
+        return targets, delay_val, custom_prefix
 
     def format_targets(self, targets):
         return ", ".join(name for _, name, _, _ in targets)
 
-    def build_full_text(self, left, right, targets):
+    def build_full_text(self, left, right, targets, custom_prefix=None):
         mentions = []
         for uid, name, is_id, uname in targets:
             if is_id and uid:
-                mentions.append(name)
+                continue
             elif uname:
                 mentions.append(f"@{uname}")
             else:
                 mentions.append(name)
-        body = build_message(inject_text(left, self.inject_enabled), inject_text(right, self.inject_enabled), mentions)
+
+        if custom_prefix:
+            left = custom_prefix
+
+        body = build_message(
+            inject_text(left, self.inject_enabled),
+            inject_text(right, self.inject_enabled),
+            mentions,
+        )
+
         if len(targets) == 1 and targets[0][2] and targets[0][0]:
             uid = targets[0][0]
             return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
@@ -374,12 +395,12 @@ class BotInstance:
         mentions = []
         for uid, name, is_id, uname in targets:
             if is_id and uid:
-                mentions.append(name)
+                continue
             elif uname:
                 mentions.append(f"@{uname}")
             else:
                 mentions.append(name)
-        body = f"{' '.join(mentions)} {right_clean}".strip()
+        body = f"{' '.join(mentions)} {right_clean}".strip() if mentions else right_clean
         if len(targets) == 1 and targets[0][2] and targets[0][0]:
             uid = targets[0][0]
             return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
@@ -392,18 +413,19 @@ class BotInstance:
         if len(targets) == 1:
             uid, name, is_id, uname = targets[0]
             if is_id and uid:
-                body = f"{name} {escape_html(phrase)}"
-                return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
+                return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
             elif uname:
                 return f"@{uname} {escape_html(phrase)}"
             return escape_html(phrase)
         mentions = []
         for uid, name, is_id, uname in targets:
             if is_id and uid:
-                mentions.append(f'<a href="tg://openmessage?user_id={uid}">{name}</a>')
+                continue
             elif uname:
                 mentions.append(f"@{uname}")
-        return f"{' '.join(mentions)} {escape_html(phrase)}".strip()
+        if mentions:
+            return f"{' '.join(mentions)} {escape_html(phrase)}".strip()
+        return escape_html(phrase)
 
     async def send_help(self, event, text, prefix='help'):
         media = help_media(prefix)
@@ -446,7 +468,7 @@ class BotInstance:
             if raw and raw.strip() == 'help':
                 return
             chat_id = event.chat_id
-            targets, timer_val = await self.parse_st_args(raw)
+            targets, timer_val, custom_prefix = await self.parse_st_args(raw, allow_prefix=True)
             if not targets:
                 await event.edit("Укажи цели: .st @user1 или .st @user1 45")
                 return
@@ -458,6 +480,7 @@ class BotInstance:
             self.active_chats[chat_id] = {
                 "cycle_id": cycle_id, "targets": targets, "mode": "prefix_suffix",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
+                "custom_prefix": custom_prefix,
             }
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
@@ -477,7 +500,7 @@ class BotInstance:
         async def cmd_start_l(event):
             raw = event.pattern_match.group(1)
             chat_id = event.chat_id
-            targets, timer_val = await self.parse_st_args(raw)
+            targets, timer_val, _ = await self.parse_st_args(raw, allow_prefix=False)
             if not targets:
                 await event.edit("Укажи цели: .stl @user1 или .stl @user1 45")
                 return
@@ -511,7 +534,7 @@ class BotInstance:
                 return
             raw = event.pattern_match.group(1)
             chat_id = event.chat_id
-            targets, timer_val = await self.parse_st_args(raw)
+            targets, timer_val, custom_prefix = await self.parse_st_args(raw, allow_prefix=True)
             if not targets:
                 await event.edit("Укажи цель: .stph @user1 [n]")
                 return
@@ -523,7 +546,7 @@ class BotInstance:
             self.active_chats[chat_id] = {
                 "cycle_id": cycle_id, "targets": targets, "mode": "prefix_suffix",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
-                "photo": event.photo,
+                "photo": event.photo, "custom_prefix": custom_prefix,
             }
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
@@ -538,7 +561,7 @@ class BotInstance:
                 return
             raw = event.pattern_match.group(1)
             chat_id = event.chat_id
-            targets, timer_val = await self.parse_st_args(raw)
+            targets, timer_val, _ = await self.parse_st_args(raw, allow_prefix=False)
             if not targets:
                 await event.edit("Укажи цель: .stphl @user1 [n]")
                 return
@@ -562,7 +585,7 @@ class BotInstance:
         async def cmd_jm(event):
             raw = event.pattern_match.group(1)
             chat_id = event.chat_id
-            targets, timer_val = await self.parse_st_args(raw)
+            targets, timer_val, _ = await self.parse_st_args(raw, allow_prefix=False)
             if not targets:
                 await event.edit("Укажи цель: .jm @user1 [n] или .jm 123456 [n]")
                 return
@@ -630,7 +653,9 @@ class BotInstance:
                     else:
                         mode_str = "prefix+suffix"
                     reply_str = "реплай" if data.get("reply") else "без реплая"
-                    text += f"- Цикл #{data.get('cycle_id', '?')} | Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
+                    cp = data.get("custom_prefix")
+                    cp_str = f" | prefix: «{cp}»" if cp else ""
+                    text += f"- Цикл #{data.get('cycle_id', '?')} | Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}{cp_str}\n"
             media = None
             if os.path.exists('ss.gif'):
                 media = 'ss.gif'
@@ -885,12 +910,16 @@ class BotInstance:
                 elif mode == "suffix_only":
                     text = self.build_suffix_only(targets)
                 else:
-                    left = next_prefix(len(targets))
-                    if left is None:
-                        self.log("Ожидание: нет фраз в prefix.txt")
-                        await asyncio.sleep(5)
-                        continue
-                    text = self.build_full_text(left, right, targets)
+                    custom_prefix = data.get("custom_prefix")
+                    if custom_prefix:
+                        left = custom_prefix
+                    else:
+                        left = next_prefix(len(targets))
+                        if left is None:
+                            self.log("Ожидание: нет фраз в prefix.txt")
+                            await asyncio.sleep(5)
+                            continue
+                    text = self.build_full_text(left, right, targets, custom_prefix)
 
                 photo = data.get("photo")
                 try:
