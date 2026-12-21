@@ -195,13 +195,18 @@ HELP_ST = """<b>Панхрония бот</b>
 
 <code>.st @user [n]</code> — prefix + suffix (реплай)
 <code>.st 123456 [n]</code> — prefix + suffix (ID, весь текст кликабельный)
+<code>.st @user 7m</code> — задержка 7 минут
+<code>.st @user 2h</code> — задержка 2 часа
+<code>.st @user 100-200</code> — рандом 100-200 сек
+<code>.st @user 30s-2m</code> — рандом 30 сек – 2 мин
 <code>.stl @user [n]</code> — только suffix (реплай)
 <code>.stl 123456 [n]</code> — только suffix (ID, весь текст кликабельный)
 <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
 <code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
 <code>.sp</code> — стоп в этом чате
-<code>.sp &lt;id&gt;</code> — стоп в указанном чате
+<code>.sp &lt;id&gt;</code> — стоп по id чата
+<code>.sp &lt;#&gt;</code> — стоп по номеру цикла
 <code>.ss</code> — статус активных чатов
 
 <i>Реплай на сообщение — бот отвечает реплаем.
@@ -254,10 +259,53 @@ class BotInstance:
         self.pin_timer = False
         self.reply_map = dict(DEFAULT_REPLY_MAP)
         self.worker_tasks = {}
+        self.cycle_counter = 0
         self._register_handlers()
 
     def log(self, msg):
         print(f"[{self.name}] {msg}")
+
+    def _to_seconds(self, s):
+        s = s.strip().lower()
+        if not s:
+            return None
+        if s.endswith('s') and s[:-1].isdigit():
+            return int(s[:-1])
+        if s.endswith('m') and s[:-1].isdigit():
+            return int(s[:-1]) * 60
+        if s.endswith('h') and s[:-1].isdigit():
+            return int(s[:-1]) * 3600
+        if s.isdigit():
+            return int(s)
+        return None
+
+    def parse_delay_token(self, token):
+        t = token.strip().lower()
+        if '-' in t and not t.startswith('-'):
+            parts = t.split('-', 1)
+            if len(parts) == 2:
+                a = self._to_seconds(parts[0])
+                b = self._to_seconds(parts[1])
+                if a is not None and b is not None:
+                    if a > b:
+                        a, b = b, a
+                    return (a, b)
+        v = self._to_seconds(t)
+        return v
+
+    def get_delay(self, delay_val):
+        if delay_val is None:
+            return random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX)
+        if isinstance(delay_val, tuple):
+            return random.uniform(delay_val[0], delay_val[1])
+        return delay_val
+
+    def format_delay(self, delay_val):
+        if delay_val is None:
+            return "по умолчанию (5-15 сек)"
+        if isinstance(delay_val, tuple):
+            return f"{delay_val[0]}-{delay_val[1]} сек."
+        return f"{delay_val} сек."
 
     def next_suffix(self):
         if not self.suffix_queue:
@@ -288,17 +336,20 @@ class BotInstance:
 
     async def parse_st_args(self, raw):
         targets = []
-        timer_val = None
+        delay_val = None
         if raw:
             for p in raw.split():
                 if p.startswith('@'):
                     targets.append(await self.make_target(p))
-                elif p.lstrip('-').isdigit():
+                    continue
+                d = self.parse_delay_token(p)
+                if d is not None:
+                    delay_val = d
+                    continue
+                if p.lstrip('-').isdigit():
                     if p.startswith('-') or len(p) > 6:
                         targets.append(await self.make_target(p))
-                    else:
-                        timer_val = int(p)
-        return targets, timer_val
+        return targets, delay_val
 
     def format_targets(self, targets):
         return ", ".join(name for _, name, _, _ in targets)
@@ -402,14 +453,16 @@ class BotInstance:
             reply_msg = await event.get_reply_message()
             message_id = reply_msg.id if reply_msg else None
             use_reply = reply_msg is not None
+            self.cycle_counter += 1
+            cycle_id = self.cycle_counter
             self.active_chats[chat_id] = {
-                "targets": targets, "mode": "prefix_suffix",
+                "cycle_id": cycle_id, "targets": targets, "mode": "prefix_suffix",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
             }
-            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
+            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
             media = st_media()
             if media:
                 kwargs = {'caption': status_text, 'parse_mode': 'html'}
@@ -431,14 +484,16 @@ class BotInstance:
             reply_msg = await event.get_reply_message()
             message_id = reply_msg.id if reply_msg else None
             use_reply = reply_msg is not None
+            self.cycle_counter += 1
+            cycle_id = self.cycle_counter
             self.active_chats[chat_id] = {
-                "targets": targets, "mode": "suffix_only",
+                "cycle_id": cycle_id, "targets": targets, "mode": "suffix_only",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
             }
-            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
+            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
             media = st_media()
             if media:
                 kwargs = {'caption': status_text, 'parse_mode': 'html'}
@@ -463,15 +518,17 @@ class BotInstance:
             reply_msg = await event.get_reply_message()
             message_id = reply_msg.id if reply_msg else None
             use_reply = reply_msg is not None
+            self.cycle_counter += 1
+            cycle_id = self.cycle_counter
             self.active_chats[chat_id] = {
-                "targets": targets, "mode": "prefix_suffix",
+                "cycle_id": cycle_id, "targets": targets, "mode": "prefix_suffix",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
                 "photo": event.photo,
             }
-            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
+            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.stphl(?:\s+(.*))?$'))
@@ -488,15 +545,17 @@ class BotInstance:
             reply_msg = await event.get_reply_message()
             message_id = reply_msg.id if reply_msg else None
             use_reply = reply_msg is not None
+            self.cycle_counter += 1
+            cycle_id = self.cycle_counter
             self.active_chats[chat_id] = {
-                "targets": targets, "mode": "suffix_only",
+                "cycle_id": cycle_id, "targets": targets, "mode": "suffix_only",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
                 "photo": event.photo,
             }
-            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
+            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.jm(?:\s+(.*))?$'))
@@ -510,33 +569,49 @@ class BotInstance:
             reply_msg = await event.get_reply_message()
             message_id = reply_msg.id if reply_msg else None
             use_reply = reply_msg is not None
+            self.cycle_counter += 1
+            cycle_id = self.cycle_counter
             self.active_chats[chat_id] = {
-                "targets": targets, "mode": "japan_mode",
+                "cycle_id": cycle_id, "targets": targets, "mode": "japan_mode",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
             }
-            delay_msg = f"{timer_val} сек." if timer_val else "по умолчанию (5-15 сек)"
+            delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Japan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
+            status_text = f"Панхрония бот — Цикл #{cycle_id}\nJapan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.sp(?:\s+(-?\d+))?$'))
         async def cmd_stop(event):
             arg = event.pattern_match.group(1)
-            chat_id = int(arg) if arg else event.chat_id
-            if chat_id in self.active_chats:
-                del self.active_chats[chat_id]
-                self.last_opponent_msg.pop(chat_id, None)
-                self.hour_notified.pop(chat_id, None)
-                if arg:
-                    await event.edit(f"Цикл отправки остановлен в чате {chat_id}.")
-                else:
+            if not arg:
+                chat_id = event.chat_id
+                if chat_id in self.active_chats:
+                    del self.active_chats[chat_id]
+                    self.last_opponent_msg.pop(chat_id, None)
+                    self.hour_notified.pop(chat_id, None)
                     await event.edit("Цикл отправки остановлен в этом чате.")
-            else:
-                if arg:
-                    await event.edit(f"В чате {chat_id} цикл не запущен.")
                 else:
                     await event.edit("В этом чате цикл не запущен.")
+                return
+
+            val = int(arg)
+            if val in self.active_chats:
+                del self.active_chats[val]
+                self.last_opponent_msg.pop(val, None)
+                self.hour_notified.pop(val, None)
+                await event.edit(f"Цикл отправки остановлен в чате {val}.")
+                return
+
+            for chat_id, data in list(self.active_chats.items()):
+                if data.get("cycle_id") == val:
+                    del self.active_chats[chat_id]
+                    self.last_opponent_msg.pop(chat_id, None)
+                    self.hour_notified.pop(chat_id, None)
+                    await event.edit(f"Цикл #{val} остановлен (чат {chat_id}).")
+                    return
+
+            await event.edit(f"Цикл #{val} не найден.")
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
         async def cmd_status(event):
@@ -545,7 +620,7 @@ class BotInstance:
             else:
                 text = "Панхрония бот — статус\nАктивные чаты:\n"
                 for cid, data in self.active_chats.items():
-                    delay_str = f"{data['delay']} сек." if data['delay'] else "дефолт"
+                    delay_str = self.format_delay(data['delay'])
                     targets_str = self.format_targets(data['targets'])
                     mode = data.get("mode")
                     if mode == "japan_mode":
@@ -555,7 +630,7 @@ class BotInstance:
                     else:
                         mode_str = "prefix+suffix"
                     reply_str = "реплай" if data.get("reply") else "без реплая"
-                    text += f"- Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
+                    text += f"- Цикл #{data.get('cycle_id', '?')} | Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}\n"
             media = None
             if os.path.exists('ss.gif'):
                 media = 'ss.gif'
@@ -846,10 +921,7 @@ class BotInstance:
                 except Exception as e:
                     self.log(f"Чат {chat_id}: ошибка отправки {e}")
 
-                if delay:
-                    await asyncio.sleep(delay)
-                else:
-                    await asyncio.sleep(random.uniform(DEFAULT_DELAY_MIN, DEFAULT_DELAY_MAX))
+                await asyncio.sleep(self.get_delay(delay))
             except asyncio.CancelledError:
                 return
             except Exception as e:
