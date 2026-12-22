@@ -199,14 +199,14 @@ HELP_ST = """<b>Панхрония бот</b>
 <code>.st @user 2h</code> — задержка 2 часа
 <code>.st @user 100-200</code> — рандом 100-200 сек
 <code>.st @user 30s-2m</code> — рандом 30 сек – 2 мин
-<code>.st @user 7m p:текст</code> — свой prefix для этого цикла
+<code>.st @user 7m привет</code> — свой prefix (текст после времени)
 <code>.stl @user [n]</code> — только suffix (реплай)
 <code>.stl 123456 [n]</code> — только suffix (ID, весь текст кликабельный)
 <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
-<code>.stph @user 7m p:текст</code> — свой prefix (с фото)
+<code>.stph @user 7m привет</code> — свой prefix с фото
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
 <code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
-<code>.jm @user 7m p:текст</code> — свой текст перед //, фраза из файла после //
+<code>.jm @user 7m привет</code> — свой текст перед //, фраза из файла после //
 <code>.sp</code> — стоп в этом чате
 <code>.sp &lt;id&gt;</code> — стоп по id чата
 <code>.sp &lt;#&gt;</code> — стоп по номеру цикла
@@ -343,24 +343,28 @@ class BotInstance:
         custom_prefix = None
 
         if raw:
-            p_idx = raw.find('p:') if allow_prefix else -1
-            if p_idx != -1:
-                custom_prefix = raw[p_idx + 2:].strip()
-                raw_before = raw[:p_idx].strip()
-            else:
-                raw_before = raw.strip()
-
-            for p in raw_before.split():
-                if p.startswith('@'):
-                    targets.append(await self.make_target(p))
+            tokens = raw.split()
+            i = 0
+            while i < len(tokens):
+                t = tokens[i]
+                if t.startswith('@'):
+                    targets.append(await self.make_target(t))
+                    i += 1
                     continue
-                d = self.parse_delay_token(p)
+                d = self.parse_delay_token(t)
                 if d is not None:
                     delay_val = d
+                    i += 1
                     continue
-                if p.lstrip('-').isdigit():
-                    if p.startswith('-') or len(p) > 6:
-                        targets.append(await self.make_target(p))
+                if t.lstrip('-').isdigit():
+                    if t.startswith('-') or len(t) > 6:
+                        targets.append(await self.make_target(t))
+                        i += 1
+                        continue
+                if allow_prefix:
+                    custom_prefix = ' '.join(tokens[i:])
+                    break
+                i += 1
         return targets, delay_val, custom_prefix
 
     def format_targets(self, targets):
@@ -407,38 +411,38 @@ class BotInstance:
         return body
 
     def build_jm_text(self, phrases, targets, custom_prefix=None):
-        if not phrases:
-            if not custom_prefix:
-                return None
-            phrase = custom_prefix
-        else:
-            phrase = random.choice(phrases)
-
-        if len(targets) == 1:
-            uid, name, is_id, uname = targets[0]
-            if is_id and uid:
-                body = escape_html(phrase)
-                if custom_prefix:
-                    body = f"{escape_html(custom_prefix)} // {escape_html(phrase)}"
-                return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
-            elif uname:
-                if custom_prefix:
-                    return f"{escape_html(custom_prefix)} @{uname} // {escape_html(phrase)}"
-                return f"@{uname} // {escape_html(phrase)}"
-            return escape_html(phrase)
-
         mentions = []
         for uid, name, is_id, uname in targets:
             if is_id and uid:
                 continue
             elif uname:
                 mentions.append(f"@{uname}")
-        tail = escape_html(phrase)
+
         if custom_prefix:
-            prefix_part = f"{escape_html(custom_prefix)} {' '.join(mentions)} // {tail}"
+            if phrases:
+                tail = random.choice(phrases)
+                body = build_message(
+                    inject_text(custom_prefix, self.inject_enabled),
+                    inject_text(tail, self.inject_enabled),
+                    mentions,
+                )
+            else:
+                body = custom_prefix
+                if mentions:
+                    body = f"{body} {' '.join(mentions)}"
         else:
-            prefix_part = f"{' '.join(mentions)} // {tail}" if mentions else tail
-        return prefix_part.strip()
+            if not phrases:
+                return None
+            phrase = random.choice(phrases)
+            if mentions:
+                body = f"{' '.join(mentions)} {phrase}"
+            else:
+                body = phrase
+
+        if len(targets) == 1 and targets[0][2] and targets[0][0]:
+            uid = targets[0][0]
+            return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
+        return body.strip()
 
     async def send_help(self, event, text, prefix='help'):
         media = help_media(prefix)
