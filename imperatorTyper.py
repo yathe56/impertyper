@@ -1,4 +1,3 @@
-
 import asyncio
 import random
 import os
@@ -207,6 +206,7 @@ HELP_ST = """<b>Панхрония бот</b>
 <code>.stph @user 7m p:текст</code> — свой prefix (с фото)
 <code>.stphl @user [n]</code> — фото с подписью, только suffix
 <code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
+<code>.jm @user 7m p:текст</code> — свой текст перед //, фраза из файла после //
 <code>.sp</code> — стоп в этом чате
 <code>.sp &lt;id&gt;</code> — стоп по id чата
 <code>.sp &lt;#&gt;</code> — стоп по номеру цикла
@@ -406,26 +406,39 @@ class BotInstance:
             return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
         return body
 
-    def build_jm_text(self, phrases, targets):
+    def build_jm_text(self, phrases, targets, custom_prefix=None):
         if not phrases:
-            return None
-        phrase = random.choice(phrases)
+            if not custom_prefix:
+                return None
+            phrase = custom_prefix
+        else:
+            phrase = random.choice(phrases)
+
         if len(targets) == 1:
             uid, name, is_id, uname = targets[0]
             if is_id and uid:
-                return f'<a href="tg://openmessage?user_id={uid}">{escape_html(phrase)}</a>'
+                body = escape_html(phrase)
+                if custom_prefix:
+                    body = f"{escape_html(custom_prefix)} // {escape_html(phrase)}"
+                return f'<a href="tg://openmessage?user_id={uid}">{body}</a>'
             elif uname:
-                return f"@{uname} {escape_html(phrase)}"
+                if custom_prefix:
+                    return f"{escape_html(custom_prefix)} @{uname} // {escape_html(phrase)}"
+                return f"@{uname} // {escape_html(phrase)}"
             return escape_html(phrase)
+
         mentions = []
         for uid, name, is_id, uname in targets:
             if is_id and uid:
                 continue
             elif uname:
                 mentions.append(f"@{uname}")
-        if mentions:
-            return f"{' '.join(mentions)} {escape_html(phrase)}".strip()
-        return escape_html(phrase)
+        tail = escape_html(phrase)
+        if custom_prefix:
+            prefix_part = f"{escape_html(custom_prefix)} {' '.join(mentions)} // {tail}"
+        else:
+            prefix_part = f"{' '.join(mentions)} // {tail}" if mentions else tail
+        return prefix_part.strip()
 
     async def send_help(self, event, text, prefix='help'):
         media = help_media(prefix)
@@ -585,7 +598,7 @@ class BotInstance:
         async def cmd_jm(event):
             raw = event.pattern_match.group(1)
             chat_id = event.chat_id
-            targets, timer_val, _ = await self.parse_st_args(raw, allow_prefix=False)
+            targets, timer_val, custom_prefix = await self.parse_st_args(raw, allow_prefix=True)
             if not targets:
                 await event.edit("Укажи цель: .jm @user1 [n] или .jm 123456 [n]")
                 return
@@ -597,6 +610,7 @@ class BotInstance:
             self.active_chats[chat_id] = {
                 "cycle_id": cycle_id, "targets": targets, "mode": "japan_mode",
                 "reply": use_reply, "message_id": message_id, "delay": timer_val,
+                "custom_prefix": custom_prefix,
             }
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
@@ -902,7 +916,8 @@ class BotInstance:
 
                 if mode == "japan_mode":
                     phrases = load_jm_phrases()
-                    text = self.build_jm_text(phrases, targets)
+                    custom_prefix = data.get("custom_prefix")
+                    text = self.build_jm_text(phrases, targets, custom_prefix)
                     if text is None:
                         self.log("Ожидание: нет фраз в japanMode.txt")
                         await asyncio.sleep(5)
