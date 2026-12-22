@@ -347,24 +347,29 @@ class BotInstance:
             i = 0
             while i < len(tokens):
                 t = tokens[i]
+
                 if t.startswith('@'):
                     targets.append(await self.make_target(t))
                     i += 1
                     continue
+
+                if t.lstrip('-').isdigit():
+                    if t.startswith('-') or len(t) >= 7:
+                        targets.append(await self.make_target(t))
+                        i += 1
+                        continue
+
                 d = self.parse_delay_token(t)
                 if d is not None:
                     delay_val = d
                     i += 1
                     continue
-                if t.lstrip('-').isdigit():
-                    if t.startswith('-') or len(t) > 6:
-                        targets.append(await self.make_target(t))
-                        i += 1
-                        continue
+
                 if allow_prefix:
                     custom_prefix = ' '.join(tokens[i:])
                     break
                 i += 1
+
         return targets, delay_val, custom_prefix
 
     def format_targets(self, targets):
@@ -912,12 +917,6 @@ class BotInstance:
                                 self.log(f"Чат {chat_id}: ошибка уведомления {e}")
                             self.hour_notified[chat_id] = True
 
-                right = self.next_suffix()
-                if right is None:
-                    self.log("Ожидание: нет фраз в suffix.txt")
-                    await asyncio.sleep(5)
-                    continue
-
                 if mode == "japan_mode":
                     phrases = load_jm_phrases()
                     custom_prefix = data.get("custom_prefix")
@@ -927,8 +926,18 @@ class BotInstance:
                         await asyncio.sleep(5)
                         continue
                 elif mode == "suffix_only":
+                    right = self.next_suffix()
+                    if right is None:
+                        self.log("Ожидание: нет фраз в suffix.txt")
+                        await asyncio.sleep(5)
+                        continue
                     text = self.build_suffix_only(targets)
                 else:
+                    right = self.next_suffix()
+                    if right is None:
+                        self.log("Ожидание: нет фраз в suffix.txt")
+                        await asyncio.sleep(5)
+                        continue
                     custom_prefix = data.get("custom_prefix")
                     if custom_prefix:
                         left = custom_prefix
