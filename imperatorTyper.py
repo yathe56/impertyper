@@ -4,6 +4,7 @@ import os
 import io
 import tempfile
 import datetime
+import time
 from telethon import TelegramClient, events, errors
 
 DEFAULT_API_ID = int(os.environ.get("TG_API_ID", 123456))
@@ -18,6 +19,42 @@ ACCOUNTS = [
 
 DEFAULT_DELAY_MIN = 5
 DEFAULT_DELAY_MAX = 15
+
+START_TIME = time.time()
+LAST_DEPLOY_DT = datetime.datetime.now()
+UPTIME_RECORD_FILE = '/data/uptime_record.txt'
+
+def _load_uptime_record():
+    try:
+        with open(UPTIME_RECORD_FILE, encoding='utf-8') as f:
+            return int(f.read().strip())
+    except Exception:
+        try:
+            with open('uptime_record.txt', encoding='utf-8') as f:
+                return int(f.read().strip())
+        except Exception:
+            return 0
+
+def _save_uptime_record(sec):
+    try:
+        os.makedirs('/data', exist_ok=True)
+        with open(UPTIME_RECORD_FILE, 'w', encoding='utf-8') as f:
+            f.write(str(int(sec)))
+    except Exception:
+        try:
+            with open('uptime_record.txt', 'w', encoding='utf-8') as f:
+                f.write(str(int(sec)))
+        except Exception:
+            pass
+
+UPTIME_RECORD = _load_uptime_record()
+
+def _fmt_uptime(sec):
+    sec = int(sec)
+    d = sec // 86400
+    h = (sec % 86400) // 3600
+    m = (sec % 3600) // 60
+    return f"{d}d {h}h {m}m ({sec}s)"
 
 ZAGLO_MAP = {
     'а': ['α', 'á', 'à', 'â', 'ä', 'å'], 'А': ['Α', 'Á', 'À', 'Â', 'Ä', 'Å'],
@@ -181,36 +218,43 @@ def help_media(prefix):
 
 HELP_MAIN = """<b>Панхрония бот</b>
 
-<code>.st help</code> — команды цикла
-<code>.r help</code> — авто-ответы
-<code>.t help</code> — таймер молчания
-<code>.i help</code> — информация
-<code>.zs</code> — замена букв (вкл/выкл)
-<code>.tz</code> — закрепление таймера (вкл/выкл)
+<blockquote><b>〈 РАЗДЕЛЫ 〉</b></blockquote>
+▸ <code>.st help</code> — команды цикла
+▸ <code>.r help</code> — авто-ответы
+▸ <code>.t help</code> — таймер молчания
+▸ <code>.i help</code> — информация
+
+<blockquote><b>〈 ПРОЧЕЕ 〉</b></blockquote>
+▸ <code>.zs</code> — замена букв (вкл/выкл)
+▸ <code>.tz</code> — закрепление таймера (вкл/выкл)
+▸ <code>.upt</code> — пинг, uptime, record, last deploy
 """
 
 HELP_ST = """<b>Панхрония бот</b>
 
-<b>Цикл</b>
+<blockquote><b>〈 ЗАПУСК ЦИКЛА 〉</b></blockquote>
+▸ <code>.st @user [n]</code> — prefix + suffix (реплай)
+▸ <code>.st 123456 [n]</code> — prefix + suffix (ID, кликабельный текст)
+▸ <code>.st @user 7m</code> — задержка 7 минут
+▸ <code>.st @user 2h</code> — задержка 2 часа
+▸ <code>.st @user 100-200</code> — рандом 100–200 сек
+▸ <code>.st @user 30s-2m</code> — рандом 30 сек – 2 мин
+▸ <code>.st @user 7m привет</code> — свой prefix (после времени)
 
-<code>.st @user [n]</code> — prefix + suffix (реплай)
-<code>.st 123456 [n]</code> — prefix + suffix (ID, весь текст кликабельный)
-<code>.st @user 7m</code> — задержка 7 минут
-<code>.st @user 2h</code> — задержка 2 часа
-<code>.st @user 100-200</code> — рандом 100-200 сек
-<code>.st @user 30s-2m</code> — рандом 30 сек – 2 мин
-<code>.st @user 7m привет</code> — свой prefix (текст после времени)
-<code>.stl @user [n]</code> — только suffix (реплай)
-<code>.stl 123456 [n]</code> — только suffix (ID, весь текст кликабельный)
-<code>.stph @user [n]</code> — фото с подписью, prefix + suffix
-<code>.stph @user 7m привет</code> — свой prefix с фото
-<code>.stphl @user [n]</code> — фото с подписью, только suffix
-<code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
-<code>.jm @user 7m привет</code> — свой текст перед //, фраза из файла после //
-<code>.sp</code> — стоп в этом чате
-<code>.sp &lt;id&gt;</code> — стоп по id чата
-<code>.sp &lt;#&gt;</code> — стоп по номеру цикла
-<code>.ss</code> — статус активных чатов
+<blockquote><b>〈 РЕЖИМЫ 〉</b></blockquote>
+▸ <code>.stl @user [n]</code> — только suffix (реплай)
+▸ <code>.stl 123456 [n]</code> — только suffix (ID, кликабельный текст)
+▸ <code>.stph @user [n]</code> — фото с подписью, prefix + suffix
+▸ <code>.stph @user 7m привет</code> — свой prefix с фото
+▸ <code>.stphl @user [n]</code> — фото с подписью, только suffix
+▸ <code>.jm @user [n]</code> — Japan Mode (japanMode.txt)
+▸ <code>.jm @user 7m привет</code> — свой текст перед //, фраза из файла после //
+
+<blockquote><b>〈 УПРАВЛЕНИЕ 〉</b></blockquote>
+▸ <code>.sp</code> — стоп в этом чате
+▸ <code>.sp &lt;id&gt;</code> — стоп по id чата
+▸ <code>.sp &lt;#&gt;</code> — стоп по номеру цикла
+▸ <code>.ss</code> — статус активных чатов
 
 <i>Реплай на сообщение — бот отвечает реплаем.
 Без реплая — обычным сообщением.</i>
@@ -218,34 +262,34 @@ HELP_ST = """<b>Панхрония бот</b>
 
 HELP_R = """<b>Панхрония бот</b>
 
-<b>Авто-ответы</b>
-
-<code>.r &lt;id&gt;</code> — вкл. в указанном чате
-<code>.r off &lt;id&gt;</code> — выкл. в указанном чате
-<code>.r list</code> — список триггер-слов
-<code>.r add слово - ответ</code> — добавить
-<code>.r del N</code> — удалить по номеру
+<blockquote><b>〈 АВТО-ОТВЕТЫ 〉</b></blockquote>
+▸ <code>.r &lt;id&gt;</code> — вкл. в указанном чате
+▸ <code>.r off &lt;id&gt;</code> — выкл. в указанном чате
+▸ <code>.r ignore &lt;user_id&gt;</code> — не отвечать пользователю
+▸ <code>.r unignore &lt;user_id&gt;</code> — снять игнор
+▸ <code>.r list</code> — список триггер-слов
+▸ <code>.r add слово - ответ</code> — добавить
+▸ <code>.r del N</code> — удалить по номеру
 """
 
 HELP_T = """<b>Панхрония бот</b>
 
-<b>Таймер молчания</b>
-
-<code>.timer 30m</code> — 30 минут
-<code>.timer 2h</code> — 2 часа
-<code>.timer 0</code> — сброс на дефолт (1 час)
-<code>.timer off &lt;id&gt;</code> — выкл. в указанном чате
-<code>.timer</code> — показать текущий
-<code>.tz</code> — вкл/выкл закрепление
+<blockquote><b>〈 ТАЙМЕР МОЛЧАНИЯ 〉</b></blockquote>
+▸ <code>.timer 30m</code> — 30 минут
+▸ <code>.timer 2h</code> — 2 часа
+▸ <code>.timer 0</code> — сброс на дефолт (1 час)
+▸ <code>.timer off &lt;id&gt;</code> — выкл. в указанном чате
+▸ <code>.timer</code> — показать текущий
+▸ <code>.tz</code> — вкл/выкл закрепление
 """
 
 HELP_I = """<b>Панхрония бот</b>
 
-<b>Информация</b>
-
-<code>.id</code> / <code>.айди</code> — реплай → данные человека
-<code>.id</code> без реплая → ID чата
-<code>.ss</code> — статус активных чатов
+<blockquote><b>〈 ИНФОРМАЦИЯ 〉</b></blockquote>
+▸ <code>.id</code> / <code>.айди</code> — реплай → данные человека
+▸ <code>.id</code> без реплая → ID чата
+▸ <code>.ss</code> — статус активных чатов
+▸ <code>.upt</code> — пинг, uptime, record, last deploy
 """
 
 class BotInstance:
@@ -255,6 +299,7 @@ class BotInstance:
         self.active_chats = {}
         self.suffix_queue = []
         self.reply_chats = set()
+        self.reply_ignore = set()
         self.last_opponent_msg = {}
         self.hour_notified = {}
         self.timer_seconds = {}
@@ -305,10 +350,10 @@ class BotInstance:
 
     def format_delay(self, delay_val):
         if delay_val is None:
-            return "по умолчанию (5-15 сек)"
+            return "по умолчанию (5–15 сек)"
         if isinstance(delay_val, tuple):
-            return f"{delay_val[0]}-{delay_val[1]} сек."
-        return f"{delay_val} сек."
+            return f"{delay_val[0]}–{delay_val[1]} сек"
+        return f"{delay_val} сек"
 
     def next_suffix(self):
         if not self.suffix_queue:
@@ -507,7 +552,7 @@ class BotInstance:
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
+            status_text = f"<b>Цикл #{cycle_id}</b>\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, {reply_str}"
             media = st_media()
             if media:
                 kwargs = {'caption': status_text, 'parse_mode': 'html'}
@@ -538,7 +583,7 @@ class BotInstance:
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
+            status_text = f"<b>Цикл #{cycle_id}</b>\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, {reply_str}"
             media = st_media()
             if media:
                 kwargs = {'caption': status_text, 'parse_mode': 'html'}
@@ -573,7 +618,7 @@ class BotInstance:
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
+            status_text = f"<b>Цикл #{cycle_id}</b>\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: prefix + suffix, с фото, {reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.stphl(?:\s+(.*))?$'))
@@ -600,7 +645,7 @@ class BotInstance:
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цикл #{cycle_id}\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
+            status_text = f"<b>Цикл #{cycle_id}</b>\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\nРежим: только suffix, с фото, {reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.jm(?:\s+(.*))?$'))
@@ -624,7 +669,7 @@ class BotInstance:
             delay_msg = self.format_delay(timer_val)
             lines = "\n".join(f"{i+1}. {name}" for i, (_, name, _, _) in enumerate(targets))
             reply_str = "с реплаем" if use_reply else "без реплая"
-            status_text = f"Панхрония бот — Цикл #{cycle_id}\nJapan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
+            status_text = f"<b>Цикл #{cycle_id}</b>\nJapan Mode\nЦели ({len(targets)}):\n{lines}\n\nЗадержка: {delay_msg}.\n{reply_str}"
             await event.edit(status_text)
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.sp(?:\s+(-?\d+))?$'))
@@ -662,9 +707,9 @@ class BotInstance:
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.ss$'))
         async def cmd_status(event):
             if not self.active_chats:
-                text = "Панхрония бот — статус: нет активных чатов."
+                text = "Статус: нет активных чатов."
             else:
-                text = "Панхрония бот — статус\nАктивные чаты:\n"
+                text = "<b>Статус</b>\nАктивные чаты:\n"
                 for cid, data in self.active_chats.items():
                     delay_str = self.format_delay(data['delay'])
                     targets_str = self.format_targets(data['targets'])
@@ -678,17 +723,17 @@ class BotInstance:
                     reply_str = "реплай" if data.get("reply") else "без реплая"
                     cp = data.get("custom_prefix")
                     cp_str = f" | prefix: «{cp}»" if cp else ""
-                    text += f"- Цикл #{data.get('cycle_id', '?')} | Чат {cid} | {mode_str} | {reply_str} | Задержка: {delay_str} | Цели: {targets_str}{cp_str}\n"
+                    text += f"• #{data.get('cycle_id', '?')} | {cid} | {mode_str} | {reply_str} | {delay_str} | {targets_str}{cp_str}\n"
             media = None
             if os.path.exists('ss.gif'):
                 media = 'ss.gif'
             elif os.path.exists('ss.mp4'):
                 media = 'ss.mp4'
             if media:
-                await self.client.send_file(event.chat_id, media, caption=text)
+                await self.client.send_file(event.chat_id, media, caption=text, parse_mode='html')
                 await event.delete()
             else:
-                await event.edit(text)
+                await event.edit(text, parse_mode='html')
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.(id|айди)$'))
         async def cmd_get_id(event):
@@ -704,25 +749,47 @@ class BotInstance:
             username = f"@{sender.username}" if sender.username else "нет юзернейма"
             first_name = sender.first_name or "Без имени"
             text = (
-                f"Данные пользователя:\n"
+                f"<b>Данные пользователя</b>\n"
                 f"Имя: {escape_html(first_name)}\n"
                 f"Юзернейм: {username}\n"
                 f"ID: {user_id}\n"
                 f"ID чата: {event.chat_id}"
             )
-            await event.edit(text)
+            await event.edit(text, parse_mode='html')
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.zs$'))
         async def cmd_zs(event):
             self.inject_enabled = not self.inject_enabled
             state = "включена" if self.inject_enabled else "выключена"
-            await event.edit(f"Замена букв (загло): {state}")
+            await event.edit(f"Замена букв: {state}")
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.tz$'))
         async def cmd_tz(event):
             self.pin_timer = not self.pin_timer
             state = "включено" if self.pin_timer else "выключено"
             await event.edit(f"Закрепление таймера: {state}")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.upt$'))
+        async def cmd_upt(event):
+            global UPTIME_RECORD
+            t0 = time.time()
+            current = time.time() - START_TIME
+            if current > UPTIME_RECORD:
+                UPTIME_RECORD = current
+                _save_uptime_record(UPTIME_RECORD)
+            try:
+                await event.edit("ping...")
+            except Exception:
+                pass
+            ping_ms = int((time.time() - t0) * 1000)
+            text = (
+                f"<b>Панхрония бот</b>\n\n"
+                f"<code>ping</code>: {ping_ms} ms\n"
+                f"<code>uptime</code>: {_fmt_uptime(current)}\n"
+                f"<code>record</code>: {_fmt_uptime(UPTIME_RECORD)}\n"
+                f"<code>last deploy</code>: {LAST_DEPLOY_DT.strftime('%d.%m.%Y %H:%M:%S')}"
+            )
+            await event.edit(text, parse_mode='html')
 
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(off)\s+(-?\d+)|(\d+)\s*([hm]?))?$'))
         async def cmd_timer(event):
@@ -774,6 +841,18 @@ class BotInstance:
             else:
                 await event.edit("Используй: .r <id> или .r off <id>")
 
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+ignore\s+(-?\d+)$'))
+        async def cmd_reply_ignore(event):
+            uid = int(event.pattern_match.group(1))
+            self.reply_ignore.add(uid)
+            await event.edit(f"Авто-ответы игнорируют пользователя {uid}")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+unignore\s+(-?\d+)$'))
+        async def cmd_reply_unignore(event):
+            uid = int(event.pattern_match.group(1))
+            self.reply_ignore.discard(uid)
+            await event.edit(f"Авто-ответы снова реагируют на {uid}")
+
         @c.on(events.NewMessage(outgoing=True, pattern=r'^\.r\s+list$'))
         async def cmd_reply_list(event):
             if not self.reply_map:
@@ -806,6 +885,8 @@ class BotInstance:
         @c.on(events.NewMessage(incoming=True))
         async def auto_reply(event):
             if event.chat_id not in self.reply_chats:
+                return
+            if event.sender_id in self.reply_ignore:
                 return
             if not event.text:
                 return
@@ -889,15 +970,15 @@ class BotInstance:
                             link = last.get("link", "")
                             link_part = f' | <a href="{link}">ссылка</a>' if link else ""
                             if threshold == 3600:
-                                title = "Панхрония бот — час молчания"
+                                title = "Час молчания"
                             elif threshold == 60:
-                                title = "Панхрония бот — минута молчания"
+                                title = "Минута молчания"
                             else:
-                                title = f"Панхрония бот — молчание {threshold} сек."
+                                title = f"Молчание {threshold} сек."
                             text_silence = (
-                                f"{title}\n"
-                                f"Цель - {last['user']}\n"
-                                f"Последнее сообщение - {time_str}{link_part}"
+                                f"<b>{title}</b>\n"
+                                f"Цель — {last['user']}\n"
+                                f"Последнее сообщение — {time_str}{link_part}"
                             )
                             media = timer_media()
                             try:
