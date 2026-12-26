@@ -56,6 +56,30 @@ def _fmt_uptime(sec):
     m = (sec % 3600) // 60
     return f"{d}d {h}h {m}m ({sec}s)"
 
+def _parse_uptime_str(s):
+    s = s.strip().lower()
+    total = 0
+    digits = ''
+    for ch in s:
+        if ch.isdigit():
+            digits += ch
+        elif ch in ('d', 'h', 'm'):
+            if not digits:
+                continue
+            v = int(digits)
+            digits = ''
+            if ch == 'd':
+                total += v * 86400
+            elif ch == 'h':
+                total += v * 3600
+            elif ch == 'm':
+                total += v * 60
+        else:
+            continue
+    if digits:
+        total += int(digits)
+    return total
+
 ZAGLO_MAP = {
     'а': ['α', 'á', 'à', 'â', 'ä', 'å'], 'А': ['Α', 'Á', 'À', 'Â', 'Ä', 'Å'],
     'б': ['β', 'ƀ', 'þ'], 'Б': ['Β', 'Ɓ', 'Þ'],
@@ -227,7 +251,7 @@ HELP_MAIN = """<b>Панхрония бот</b>
 <blockquote><b>〈 ПРОЧЕЕ 〉</b></blockquote>
 ▸ <code>.zs</code> — замена букв (вкл/выкл)
 ▸ <code>.tz</code> — закрепление таймера (вкл/выкл)
-▸ <code>.upt</code> — пинг, uptime, record, last deploy
+▸ <code>.upt</code> — пинг и аптайм
 """
 
 HELP_ST = """<b>Панхрония бот</b>
@@ -270,6 +294,7 @@ HELP_R = """<b>Панхрония бот</b>
 ▸ <code>.r list</code> — список триггер-слов
 ▸ <code>.r add слово - ответ</code> — добавить
 ▸ <code>.r del N</code> — удалить по номеру
+▸ кулдаун: 5 сек на чат
 """
 
 HELP_T = """<b>Панхрония бот</b>
@@ -300,6 +325,7 @@ class BotInstance:
         self.suffix_queue = []
         self.reply_chats = set()
         self.reply_ignore = set()
+        self.reply_cooldown_until = {}
         self.last_opponent_msg = {}
         self.hour_notified = {}
         self.timer_seconds = {}
@@ -791,31 +817,52 @@ class BotInstance:
             )
             await event.edit(text, parse_mode='html')
 
-        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(off)\s+(-?\d+)|(\d+)\s*([hm]?))?$'))
-        async def cmd_timer(event):
-            chat_id = event.chat_id
-            off = event.pattern_match.group(1)
-            off_id = event.pattern_match.group(2)
-            arg = event.pattern_match.group(3)
-            unit = event.pattern_match.group(4)
-            if off == 'off':
-                target_chat = int(off_id)
-                self.timer_seconds.pop(target_chat, None)
-                self.last_opponent_msg.pop(target_chat, None)
-                self.hour_notified.pop(target_chat, None)
-                await event.edit(f"Таймер молчания выключен в чате {target_chat}.")
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.uptR\s+(.+)$'))
+        async def cmd_uptR(event):
+            global UPTIME_RECORD
+            raw = event.pattern_match.group(1).strip()
+            sec = _parse_uptime_str(raw)
+            if sec <= 0:
+                await event.edit("Укажи время: 5d 2h 30m")
                 return
-            if not arg:
+            UPTIME_RECORD = sec
+            _save_uptime_record(sec)
+            await event.edit(f"Рекорд установлен: {_fmt_uptime(sec)}")
+
+        @c.on(events.NewMessage(outgoing=True, pattern=r'^\.timer(?:\s+(.*))?$'))
+        async def cmd_timer(event):
+            raw = event.pattern_match.group(1)
+            chat_id = event.chat_id
+
+            if raw:
+                parts = raw.strip().split()
+                if parts and parts[0].lower() == "off":
+                    if len(parts) < 2:
+                        await event.edit("Укажи id чата: .timer off <id>")
+                        return
+                    try:
+                        target_chat = int(parts[1])
+                    except ValueError:
+                        await event.edit("Неверный id чата.")
+                        return
+                    self.timer_seconds.pop(target_chat, None)
+                    self.last_opponent_msg.pop(target_chat, None)
+                    self.hour_notified.pop(target_chat, None)
+                    await event.edit(f"Таймер молчания выключен в чате {target_chat}.")
+                    return
+
+            if not raw:
                 current = self.timer_seconds.get(chat_id, 3600)
                 await event.edit(f"Текущий таймер молчания: {current} сек.")
                 return
-            value = int(arg)
-            if unit == 'h':
-                seconds = value * 3600
-            elif unit == 'm':
-                seconds = value * 60
-            else:
-                seconds = value
+
+            tokens = raw.strip().split()
+            token = tokens[0].lower()
+            seconds = self._to_seconds(token)
+            if seconds is None:
+                await event.edit("Используй: .timer 30m / .timer 2h / .timer 0 / .timer off <id>")
+                return
+
             if seconds <= 0:
                 self.timer_seconds.pop(chat_id, None)
                 self.last_opponent_msg.pop(chat_id, None)
@@ -890,9 +937,15 @@ class BotInstance:
                 return
             if not event.text:
                 return
+
+            now = time.time()
+            if now < self.reply_cooldown_until.get(event.chat_id, 0):
+                return
+
             text = event.text.strip().lower()
             for key, reply in self.reply_map.items():
                 if text == key:
+                    self.reply_cooldown_until[event.chat_id] = now + 5
                     try:
                         await event.reply(reply)
                     except Exception as e:
